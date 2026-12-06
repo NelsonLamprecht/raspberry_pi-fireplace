@@ -63,3 +63,21 @@ cd ~/fireplace && sudo ./install.sh ./Fireplace
 ## 8. Notes on versions
 
 .NET 11 reached general availability on November 10, 2026, so the project targets `net11.0`. It also builds on .NET 10 with `-p:FireplaceTfm=net10.0` if you only have that SDK. The code was tested here on x64 Linux with SDL's dummy drivers, and cross-published for `linux-arm64`. It has not yet been run on real Pi hardware, so please report anything odd on the first boot.
+
+## 9. Testing the renderer on Windows (or macOS/Linux desktop)
+
+The app is plain C# plus SDL2, so you can preview the picture and sound on a desktop before touching the Pi.
+
+1. Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0).
+2. **Windows only:** download the SDL2 runtime (`SDL2-2.30.x-win32-x64.zip`, any 2.0.18 or newer) from <https://github.com/libsdl-org/SDL/releases> and put **`SDL2.dll`** next to the built program. `SDL2.dll` is the Windows build of the SDL2 library; on the Pi the same library is the `libsdl2-2.0-0` package. On Linux install `libsdl2-2.0-0` and on macOS `brew install sdl2`.
+3. Run it in a window:
+
+   ```powershell
+   dotnet build src/Fireplace -c Release
+   copy SDL2.dll src\Fireplace\bin\Release\net11.0\
+   dotnet run --project src/Fireplace -c Release -- --windowed --fps
+   ```
+
+   Esc or Q quits. Useful flags: `--size 1920x1080`, `--render 640x360`, `--volume 0.5`, `--no-audio`.
+
+To mimic the Pi's load, watch the `--fps` figure: a desktop will show far more than 60, so what matters on the Pi is smoothness at its 60 Hz display refresh rate. Windows uses its own video and audio drivers automatically, so the `kmsdrm` and ALSA settings only apply on the Pi.
