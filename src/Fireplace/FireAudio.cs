@@ -75,7 +75,9 @@ internal sealed class FireAudio
     {
         // Start offsets: a crackle almost immediately (0.05 s) so the fire is audibly alive at once,
         // the first pop after 1.5 s and the first crackle burst after 3 s.
-        _nextCrackle = 0.05; _nextPop = 1.5; _nextCluster = 3;
+        _nextCrackle = 0.05;
+        _nextPop = 1.5;
+        _nextCluster = 3;
     }
 
     /// <summary>
@@ -97,16 +99,23 @@ internal sealed class FireAudio
     {
         for (int i = 0; i < _voices.Length; i++)
         {
-            if (_voices[i].Active) continue;
+            if (_voices[i].Active)
+            {
+                continue;
+            }
+
             _voices[i] = new Voice
             {
-                Active = true, Amp = amp,
+                Active = true,
+                Amp = amp,
                 // An envelope A[n] = A0 * d^n has time constant tau = -1 / ln(d) samples.
                 // Solving for d with tau = decayMs * 0.001 * SampleRate gives d = exp(-1 / tau).
                 Decay = MathF.Exp(-1f / (decayMs * 0.001f * SampleRate)),
-                Hp = hp, Lp = lp,
+                Hp = hp,
+                Lp = lp,
                 Pan = (float)_rng.NextDouble(),   // random left/right position per event
-                ToneFreq = tone, ToneAmp = toneAmp,
+                ToneFreq = tone,
+                ToneAmp = toneAmp,
             };
             return;
         }
@@ -140,7 +149,10 @@ internal sealed class FireAudio
                 // A burst of rapid crackles as a pocket of sap or a split goes off: 4..13 voices at once.
                 int k = 4 + _rng.Next(10);
                 for (int j = 0; j < k; j++)
+                {
                     Spawn(0.08f + 0.22f * (float)_rng.NextDouble(), 1f + 3f * (float)_rng.NextDouble(), 0.6f, 0.8f);
+                }
+
                 _nextCluster = t + 1.5 + Exp(3.0);   // at least 1.5 s apart, on average 4.5 s
             }
             if (t >= _nextPop)
@@ -180,7 +192,11 @@ internal sealed class FireAudio
             for (int i = 0; i < _voices.Length; i++)
             {
                 ref var v = ref _voices[i];
-                if (!v.Active) continue;
+                if (!v.Active)
+                {
+                    continue;
+                }
+
                 float w = (float)(_rng.NextDouble() * 2 - 1);
                 // High-pass = signal minus its own low-pass. HpState follows w with rate (1 - Hp), so a
                 // larger Hp means a slower follower, i.e. a lower cutoff.
@@ -198,7 +214,10 @@ internal sealed class FireAudio
                 s *= v.Amp;
                 v.Amp *= v.Decay;       // exponential envelope
                 v.ToneAmp *= v.Decay;
-                if (v.Amp < 0.0005f) v.Active = false;   // below ~ -66 dBFS it is inaudible: free the slot
+                if (v.Amp < 0.0005f)
+                {
+                    v.Active = false;   // below ~ -66 dBFS it is inaudible: free the slot
+                }
                 // Pan with a floor so neither side ever goes silent: left gain falls 1 -> 0.3 and right
                 // gain rises 0.3 -> 1 as Pan goes 0 -> 1.
                 l += s * (1 - v.Pan * 0.7f);

@@ -58,7 +58,10 @@ internal sealed class FireRenderer
     private float _flicker = 1f, _heatAvg = 0.2f;
 
     /// <summary>A flying ember. Position (X,Y) in pixels, velocity (Vx,Vy) in pixels per second, remaining life in seconds.</summary>
-    private struct Spark { public float X, Y, Vx, Vy, Life, MaxLife; }
+    private struct Spark
+    {
+        public float X, Y, Vx, Vy, Life, MaxLife;
+    }
     private readonly List<Spark> _sparks = new();
     /// <summary>Sparks requested by audio pops; written from Pop() with Interlocked and consumed in StepSparks.</summary>
     private int _pendingBurst;
@@ -71,20 +74,30 @@ internal sealed class FireRenderer
 
     public FireRenderer(int width, int height)
     {
-        W = width; H = height;
+        W = width;
+        H = height;
         int n = W * H;
         Pixels = new uint[n];
-        _albR = new float[n]; _albG = new float[n]; _albB = new float[n];
-        _light = new float[n]; _fireVis = new float[n]; _ember = new float[n];
-        _pulseA = new float[n]; _pulseB = new float[n];
-        _heat = new float[n]; _glow = new float[n]; _tmp = new float[n];
+        _albR = new float[n];
+        _albG = new float[n];
+        _albB = new float[n];
+        _light = new float[n];
+        _fireVis = new float[n];
+        _ember = new float[n];
+        _pulseA = new float[n];
+        _pulseB = new float[n];
+        _heat = new float[n];
+        _glow = new float[n];
+        _tmp = new float[n];
         _sourceY = new int[W];
         _sourceStrength = new float[W];
 
         // Firebox opening as fractions of the frame: x from 15% to 85% of the width, y from 17% to 86% of the height.
         // (Mantel occupies the top ~11%, the hearth slab the bottom ~14%.)
-        _ox0 = (int)(W * 0.15f); _ox1 = (int)(W * 0.85f);
-        _oy0 = (int)(H * 0.17f); _oy1 = (int)(H * 0.86f);
+        _ox0 = (int)(W * 0.15f);
+        _ox1 = (int)(W * 0.85f);
+        _oy0 = (int)(H * 0.17f);
+        _oy1 = (int)(H * 0.86f);
         _cx = (_ox0 + _ox1) * 0.5f;
         // The glow centre sits 62% of the way down the opening, near where the logs burn.
         _cy = _oy0 + (_oy1 - _oy0) * 0.62f;
@@ -124,8 +137,13 @@ internal sealed class FireRenderer
             float h = i / 255f;
             // Find the pair of stops surrounding h, then linearly interpolate between them.
             int s = 0;
-            while (s < stops.Length - 2 && h > stops[s + 1].h) s++;
-            var a = stops[s]; var b = stops[s + 1];
+            while (s < stops.Length - 2 && h > stops[s + 1].h)
+            {
+                s++;
+            }
+
+            var a = stops[s];
+            var b = stops[s + 1];
             float t = Math.Clamp((h - a.h) / (b.h - a.h), 0, 1);
             _lutR[i] = a.r + (b.r - a.r) * t;
             _lutG[i] = a.g + (b.g - a.g) * t;
@@ -153,145 +171,199 @@ internal sealed class FireRenderer
         int grateY = _oy0 + (int)(oh * 0.93f);               // iron grate bar sits at 93%
 
         for (int y = 0; y < H; y++)
-        for (int x = 0; x < W; x++)
         {
-            int i = y * W + x;
-            float r, g, b, light, vis = 0, ember = 0;
-            // Offset from the fire centre, normalised by the frame HEIGHT (not width) so falloff is round, not oval.
-            float dx = (x - _cx) / H, dy = (y - _cy) / H;
-            float dist = MathF.Sqrt(dx * dx + dy * dy);
+            for (int x = 0; x < W; x++)
+            {
+                int i = y * W + x;
+                float r, g, b, light, vis = 0, ember = 0;
+                // Offset from the fire centre, normalised by the frame HEIGHT (not width) so falloff is round, not oval.
+                float dx = (x - _cx) / H, dy = (y - _cy) / H;
+                float dist = MathF.Sqrt(dx * dx + dy * dy);
 
-            bool inOpening = x >= _ox0 && x < _ox1 && y >= _oy0 && y < _oy1;
+                bool inOpening = x >= _ox0 && x < _ox1 && y >= _oy0 && y < _oy1;
 
-            if (y < mantelBottom)
-            {
-                // Wooden mantel beam with grain. Grain = sine stripes along x whose phase is bent by smooth noise
-                // (x*0.04 gives ~157 px stripe period; noise*14 rad warps them). Noise is stretched along y
-                // (0.35) and compressed along x (0.02) so the grain runs horizontally.
-                float grain = Noise.Fbm(x * 0.02f, y * 0.35f, 5);
-                float stripe = 0.5f + 0.5f * MathF.Sin(x * 0.04f + grain * 14f);
-                // 0.7 + 0.3*stripe: 70..100% brightness; + up to 15% per-pixel random speckle.
-                float k = 0.7f + 0.3f * stripe + 0.15f * Noise.Rand(x, y, 9);
-                // Warm brown (r:g:b = 0.32 : 0.18 : 0.09, about #52 2E 17).
-                r = 0.32f * k; g = 0.18f * k; b = 0.09f * k;
-                if (y >= mantelBottom - 2) { r *= 0.4f; g *= 0.4f; b *= 0.4f; }   // 2 px dark shadow line under the beam
-                if (y < 2) { r *= 1.3f; g *= 1.3f; b *= 1.3f; }                    // 2 px highlight on the top edge
-                // Light falls off exponentially with distance: 0.7 * e^(-2.6 d). At d = 0.4 (about one third of a
-                // screen) this is ~25% of the peak.
-                light = 0.7f * MathF.Exp(-dist * 2.6f);
-            }
-            else if (y >= _oy1)
-            {
-                // Stone hearth slab: slabs ~W/6 pixels wide (minimum 8), in rows 25 px tall, each row shifted by 37 px
-                // (an arbitrary offset) so seams do not line up.
-                int slab = (x + (y / 25) * 37) / Math.Max(8, W / 6);
-                bool seam = (x + (y / 25) * 37) % Math.Max(8, W / 6) == 0 || y == _oy1;
-                // Stone tone: 0.8 base + up to 0.25 mottling + up to 0.12 per-slab variation.
-                float k = 0.8f + 0.25f * Noise.Fbm(x * 0.08f, y * 0.08f, 71) + 0.12f * Noise.Rand(slab, 0, 3);
-                r = 0.40f * k; g = 0.37f * k; b = 0.34f * k;     // warm grey
-                if (seam) { r *= 0.5f; g *= 0.5f; b *= 0.5f; }  // seams are half as bright
-                if (y < _oy1 + 2) { r *= 0.6f; g *= 0.6f; b *= 0.6f; }   // 2 px shadow right under the opening
-                // Hearth is closest to the fire, so it gets a stronger (1.1) and slightly wider (decay 2.4) glow.
-                light = 1.1f * MathF.Exp(-dist * 2.4f);
-            }
-            else if (!inOpening)
-            {
-                if (y >= lintelTop && y < _oy0 && x >= _ox0 - 3 && x < _ox1 + 3)
+                if (y < mantelBottom)
                 {
-                    // Iron lintel above the opening: very dark grey, random 0.8..1.2 speckle, extends 3 px past each side.
-                    float k = 0.8f + 0.4f * Noise.Rand(x, y, 2);
-                    r = 0.09f * k; g = 0.08f * k; b = 0.08f * k;
-                    light = 0.5f;
+                    // Wooden mantel beam with grain. Grain = sine stripes along x whose phase is bent by smooth noise
+                    // (x*0.04 gives ~157 px stripe period; noise*14 rad warps them). Noise is stretched along y
+                    // (0.35) and compressed along x (0.02) so the grain runs horizontally.
+                    float grain = Noise.Fbm(x * 0.02f, y * 0.35f, 5);
+                    float stripe = 0.5f + 0.5f * MathF.Sin(x * 0.04f + grain * 14f);
+                    // 0.7 + 0.3*stripe: 70..100% brightness; + up to 15% per-pixel random speckle.
+                    float k = 0.7f + 0.3f * stripe + 0.15f * Noise.Rand(x, y, 9);
+                    // Warm brown (r:g:b = 0.32 : 0.18 : 0.09, about #52 2E 17).
+                    r = 0.32f * k;
+                    g = 0.18f * k;
+                    b = 0.09f * k;
+                    if (y >= mantelBottom - 2)
+                    {
+                        r *= 0.4f;
+                        g *= 0.4f;
+                        b *= 0.4f;
+                    }   // 2 px dark shadow line under the beam
+                    if (y < 2)
+                    {
+                        r *= 1.3f;
+                        g *= 1.3f;
+                        b *= 1.3f;
+                    }                    // 2 px highlight on the top edge
+                                         // Light falls off exponentially with distance: 0.7 * e^(-2.6 d). At d = 0.4 (about one third of a
+                                         // screen) this is ~25% of the peak.
+                    light = 0.7f * MathF.Exp(-dist * 2.6f);
+                }
+                else if (y >= _oy1)
+                {
+                    // Stone hearth slab: slabs ~W/6 pixels wide (minimum 8), in rows 25 px tall, each row shifted by 37 px
+                    // (an arbitrary offset) so seams do not line up.
+                    int slab = (x + (y / 25) * 37) / Math.Max(8, W / 6);
+                    bool seam = (x + (y / 25) * 37) % Math.Max(8, W / 6) == 0 || y == _oy1;
+                    // Stone tone: 0.8 base + up to 0.25 mottling + up to 0.12 per-slab variation.
+                    float k = 0.8f + 0.25f * Noise.Fbm(x * 0.08f, y * 0.08f, 71) + 0.12f * Noise.Rand(slab, 0, 3);
+                    r = 0.40f * k;
+                    g = 0.37f * k;
+                    b = 0.34f * k;     // warm grey
+                    if (seam)
+                    {
+                        r *= 0.5f;
+                        g *= 0.5f;
+                        b *= 0.5f;
+                    }  // seams are half as bright
+                    if (y < _oy1 + 2)
+                    {
+                        r *= 0.6f;
+                        g *= 0.6f;
+                        b *= 0.6f;
+                    }   // 2 px shadow right under the opening
+                        // Hearth is closest to the fire, so it gets a stronger (1.1) and slightly wider (decay 2.4) glow.
+                    light = 1.1f * MathF.Exp(-dist * 2.4f);
+                }
+                else if (!inOpening)
+                {
+                    if (y >= lintelTop && y < _oy0 && x >= _ox0 - 3 && x < _ox1 + 3)
+                    {
+                        // Iron lintel above the opening: very dark grey, random 0.8..1.2 speckle, extends 3 px past each side.
+                        float k = 0.8f + 0.4f * Noise.Rand(x, y, 2);
+                        r = 0.09f * k;
+                        g = 0.08f * k;
+                        b = 0.08f * k;
+                        light = 0.5f;
+                    }
+                    else
+                    {
+                        // Brick surround: 18 x 7 px bricks.
+                        Brick(x, y, 18, 7, 0, out r, out g, out b);
+                        light = 0.85f * MathF.Exp(-dist * 2.9f);   // bricks are rougher, so a faster falloff (2.9)
+                                                                   // Soot and shadow hugging the opening edges: darken within 7 px of the opening, down to 50%.
+                        float edge = MathF.Min(MathF.Min(MathF.Abs(x - _ox0), MathF.Abs(x - _ox1)), MathF.Abs(y - _oy0));
+                        if (y < _oy1 && x > _ox0 - 8 && x < _ox1 + 8)
+                        {
+                            float s = Noise.SmoothStep(0, 7, edge);
+                            r *= 0.5f + 0.5f * s;
+                            g *= 0.5f + 0.5f * s;
+                            b *= 0.5f + 0.5f * s;
+                        }
+                    }
                 }
                 else
                 {
-                    // Brick surround: 18 x 7 px bricks.
-                    Brick(x, y, 18, 7, 0, out r, out g, out b);
-                    light = 0.85f * MathF.Exp(-dist * 2.9f);   // bricks are rougher, so a faster falloff (2.9)
-                    // Soot and shadow hugging the opening edges: darken within 7 px of the opening, down to 50%.
-                    float edge = MathF.Min(MathF.Min(MathF.Abs(x - _ox0), MathF.Abs(x - _ox1)), MathF.Abs(y - _oy0));
-                    if (y < _oy1 && x > _ox0 - 8 && x < _ox1 + 8)
+                    // Firebox interior: sooty firebrick back wall (22 x 8 px bricks, different random seed 100).
+                    Brick(x, y, 22, 8, 100, out r, out g, out b);
+                    float fy = (y - _oy0) / oh;   // 0 at the top of the opening, 1 at the bottom
+                                                  // Soot: 25% brightness at the top, rising to 80% (0.25 + 0.55) at the bottom, because the lower
+                                                  // wall is nearer the flames and cleaner. Cloudy noise modulates it (0.75..1.25).
+                    float soot = 0.25f + 0.55f * Noise.SmoothStep(0.0f, 0.9f, fy);
+                    soot *= 0.75f + 0.5f * Noise.Fbm(x * 0.05f, y * 0.03f, 44);
+                    r *= soot;
+                    g *= soot;
+                    b *= soot;
+                    // Darker toward the side walls and ceiling to give depth: fade over the outer 12% on the sides, 10% on top.
+                    float fx = (x - _ox0) / ow;
+                    float side = Noise.SmoothStep(0, 0.12f, fx) * Noise.SmoothStep(0, 0.12f, 1 - fx);
+                    float top = Noise.SmoothStep(0, 0.10f, fy);
+                    float depth = 0.35f + 0.65f * side * top;   // never darker than 35%
+                    r *= depth;
+                    g *= depth;
+                    b *= depth;
+                    light = 1.25f * MathF.Exp(-dist * 2.2f);    // brightest area in the scene, slowest falloff
+                    vis = 1;                                    // flames are fully visible against the back wall
+
+                    // Bed of coals under the logs (bottom 15% of the opening, inset 6% from each side).
+                    if (y >= coalTop && fx > 0.06f && fx < 0.94f)
                     {
-                        float s = Noise.SmoothStep(0, 7, edge);
-                        r *= 0.5f + 0.5f * s; g *= 0.5f + 0.5f * s; b *= 0.5f + 0.5f * s;
+                        float c = Noise.Fbm(x * 0.25f, y * 0.35f, 88);
+                        float lump = Noise.SmoothStep(0.35f, 0.75f, c);   // lumps where noise is high
+                        r = 0.10f * lump + 0.03f;
+                        g = 0.07f * lump + 0.02f;
+                        b = 0.05f * lump + 0.02f;   // near-black charcoal
+                                                    // sin(pi * u) with u = 0..1 across the bed: 0 at both ends, 1 in the middle, so coals glow most centrally.
+                        float centre = MathF.Sin(MathF.PI * Math.Clamp((fx - 0.06f) / 0.88f, 0, 1));
+                        ember = (0.25f + 0.75f * Noise.SmoothStep(0.45f, 0.8f, c)) * (0.35f + 0.65f * centre);
+                        light = 0.4f;
+                    }
+
+                    // Grate: a 3 px tall bar (|y - grateY| <= 1) and two legs 2.4% of the opening wide (|fx - 0.2| < 0.012), at 20% and 80%.
+                    bool bar = MathF.Abs(y - grateY) <= 1 && fx > 0.08f && fx < 0.92f;
+                    bool leg = y > grateY && (MathF.Abs(fx - 0.2f) < 0.012f || MathF.Abs(fx - 0.8f) < 0.012f);
+                    if (bar || leg)
+                    {
+                        r = 0.05f;
+                        g = 0.045f;
+                        b = 0.045f;       // near-black iron
+                        light = 0.35f;
+                        ember *= 0.15f;
+                        vis = 0.5f;   // flames are half hidden behind the iron
+                    }
+
+                    // Logs (first hit wins, so the list order is front to back).
+                    foreach (var log in logs)
+                    {
+                        if (ShadeLog(log, x, y, out var lr, out var lg, out var lb, out var ll, out var le))
+                        {
+                            r = lr;
+                            g = lg;
+                            b = lb;
+                            light = ll;
+                            ember = le;
+                            // 0.3 = flames show only faintly in front of logs. NOTE: this exact value is also used below
+                            // (== 0.3f) to find where each column's logs begin, so change both together.
+                            vis = 0.3f;
+                            break;
+                        }
                     }
                 }
+
+                _albR[i] = r;
+                _albG[i] = g;
+                _albB[i] = b;
+                _light[i] = light;
+                _fireVis[i] = vis;
+                _ember[i] = ember;
+                // Two noise fields at different scales/seeds (501, 777); the ember glow is the product of one field and a
+                // scrolled copy of the other, which makes bright patches drift and fade (see Render).
+                _pulseA[i] = Noise.Value(x * 0.09f, y * 0.12f, 501);
+                _pulseB[i] = Noise.Value(x * 0.05f, y * 0.20f, 777);
             }
-            else
-            {
-                // Firebox interior: sooty firebrick back wall (22 x 8 px bricks, different random seed 100).
-                Brick(x, y, 22, 8, 100, out r, out g, out b);
-                float fy = (y - _oy0) / oh;   // 0 at the top of the opening, 1 at the bottom
-                // Soot: 25% brightness at the top, rising to 80% (0.25 + 0.55) at the bottom, because the lower
-                // wall is nearer the flames and cleaner. Cloudy noise modulates it (0.75..1.25).
-                float soot = 0.25f + 0.55f * Noise.SmoothStep(0.0f, 0.9f, fy);
-                soot *= 0.75f + 0.5f * Noise.Fbm(x * 0.05f, y * 0.03f, 44);
-                r *= soot; g *= soot; b *= soot;
-                // Darker toward the side walls and ceiling to give depth: fade over the outer 12% on the sides, 10% on top.
-                float fx = (x - _ox0) / ow;
-                float side = Noise.SmoothStep(0, 0.12f, fx) * Noise.SmoothStep(0, 0.12f, 1 - fx);
-                float top = Noise.SmoothStep(0, 0.10f, fy);
-                float depth = 0.35f + 0.65f * side * top;   // never darker than 35%
-                r *= depth; g *= depth; b *= depth;
-                light = 1.25f * MathF.Exp(-dist * 2.2f);    // brightest area in the scene, slowest falloff
-                vis = 1;                                    // flames are fully visible against the back wall
-
-                // Bed of coals under the logs (bottom 15% of the opening, inset 6% from each side).
-                if (y >= coalTop && fx > 0.06f && fx < 0.94f)
-                {
-                    float c = Noise.Fbm(x * 0.25f, y * 0.35f, 88);
-                    float lump = Noise.SmoothStep(0.35f, 0.75f, c);   // lumps where noise is high
-                    r = 0.10f * lump + 0.03f; g = 0.07f * lump + 0.02f; b = 0.05f * lump + 0.02f;   // near-black charcoal
-                    // sin(pi * u) with u = 0..1 across the bed: 0 at both ends, 1 in the middle, so coals glow most centrally.
-                    float centre = MathF.Sin(MathF.PI * Math.Clamp((fx - 0.06f) / 0.88f, 0, 1));
-                    ember = (0.25f + 0.75f * Noise.SmoothStep(0.45f, 0.8f, c)) * (0.35f + 0.65f * centre);
-                    light = 0.4f;
-                }
-
-                // Grate: a 3 px tall bar (|y - grateY| <= 1) and two legs 2.4% of the opening wide (|fx - 0.2| < 0.012), at 20% and 80%.
-                bool bar = MathF.Abs(y - grateY) <= 1 && fx > 0.08f && fx < 0.92f;
-                bool leg = y > grateY && (MathF.Abs(fx - 0.2f) < 0.012f || MathF.Abs(fx - 0.8f) < 0.012f);
-                if (bar || leg)
-                {
-                    r = 0.05f; g = 0.045f; b = 0.045f;       // near-black iron
-                    light = 0.35f; ember *= 0.15f; vis = 0.5f;   // flames are half hidden behind the iron
-                }
-
-                // Logs (first hit wins, so the list order is front to back).
-                foreach (var log in logs)
-                {
-                    if (ShadeLog(log, x, y, out var lr, out var lg, out var lb, out var ll, out var le))
-                    {
-                        r = lr; g = lg; b = lb; light = ll; ember = le;
-                        // 0.3 = flames show only faintly in front of logs. NOTE: this exact value is also used below
-                        // (== 0.3f) to find where each column's logs begin, so change both together.
-                        vis = 0.3f;
-                        break;
-                    }
-                }
-            }
-
-            _albR[i] = r; _albG[i] = g; _albB[i] = b;
-            _light[i] = light;
-            _fireVis[i] = vis;
-            _ember[i] = ember;
-            // Two noise fields at different scales/seeds (501, 777); the ember glow is the product of one field and a
-            // scrolled copy of the other, which makes bright patches drift and fade (see Render).
-            _pulseA[i] = Noise.Value(x * 0.09f, y * 0.12f, 501);
-            _pulseB[i] = Noise.Value(x * 0.05f, y * 0.20f, 777);
         }
 
         // Flame sources: just below the top edge of the log stack, so flames rise from behind the logs.
         for (int x = 0; x < W; x++)
         {
             _sourceY[x] = -1;                                     // -1 = no fire in this column
-            if (x < _ox0 + 2 || x >= _ox1 - 2) continue;          // keep a 2 px margin inside the walls
+            if (x < _ox0 + 2 || x >= _ox1 - 2)
+            {
+                continue;          // keep a 2 px margin inside the walls
+            }
+
             float fx = (x - _ox0) / ow;
             int top = -1;
             for (int y = _oy0; y < _oy1; y++)
             {
                 // Find the first (highest) pixel that belongs to a log, identified by its fireVis marker of 0.3.
-                if (_fireVis[y * W + x] == 0.3f) { top = y; break; }
+                if (_fireVis[y * W + x] == 0.3f)
+                {
+                    top = y;
+                    break;
+                }
             }
             if (top >= 0)
             {
@@ -323,7 +395,9 @@ internal sealed class FireRenderer
         {
             // Mortar: light grey-beige (m, 0.95m, 0.88m) with a little random variation (0.28..0.34).
             float m = 0.28f + 0.06f * Noise.Rand(x, y, seed + 1);
-            r = m; g = m * 0.95f; b = m * 0.88f;
+            r = m;
+            g = m * 0.95f;
+            b = m * 0.88f;
             return;
         }
         float tone = 0.7f + 0.5f * Noise.Rand(col, row, seed + 2);   // each brick 0.7..1.2 brighter/darker
@@ -360,7 +434,11 @@ internal sealed class FireRenderer
 
         if (t >= 0 && t <= 1)
         {
-            if (MathF.Abs(perp) > L.R) return false;
+            if (MathF.Abs(perp) > L.R)
+            {
+                return false;
+            }
+
             float v = perp / L.R;                      // -1 top .. 1 bottom
             // Cylinder shading: for a round log, surface height at offset v is sqrt(1 - v^2) (a circle), which is also
             // how much the surface faces the viewer. 1 in the middle, 0 at the edges.
@@ -375,7 +453,9 @@ internal sealed class FireRenderer
             // Underside more charred: ramp from 100% (v <= -0.6) down to 55% (v >= 0.2). Reversed-edge SmoothStep.
             float charred = 0.55f + 0.45f * Noise.SmoothStep(0.2f, -0.6f, v);
             // Dark brown (0.20, 0.12, 0.07), noticeably darker than the mantel because logs are charred.
-            r = 0.20f * shade * charred; g = 0.12f * shade * charred; b = 0.07f * shade * charred;
+            r = 0.20f * shade * charred;
+            g = 0.12f * shade * charred;
+            b = 0.07f * shade * charred;
 
             // The top rim catches light from the flames behind: from 0.25 base up to 1.35 at v <= -0.95.
             light = 0.25f + 1.1f * Noise.SmoothStep(-0.55f, -0.95f, v);
@@ -394,11 +474,16 @@ internal sealed class FireRenderer
         // Round cut end with growth rings: distance from the end centre decides if we are inside the circle.
         float ex = t < 0 ? L.X0 : L.X1, ey = t < 0 ? L.Y0 : L.Y1;
         float d = MathF.Sqrt((px - ex) * (px - ex) + (py - ey) * (py - ey));
-        if (d > L.R) return false;
+        if (d > L.R)
+        {
+            return false;
+        }
         // Concentric rings: sin(1.6 d) has a period of 2 pi / 1.6 ~ 3.9 px; noise wobbles them so they are not perfect.
         float rings = 0.8f + 0.2f * MathF.Sin(d * 1.6f + Noise.Value(px * 0.3f, py * 0.3f, L.Seed) * 2f);
         float edge = d > L.R * 0.85f ? 0.45f : 1f;    // the outer 15% is dark bark
-        r = 0.42f * rings * edge; g = 0.28f * rings * edge; b = 0.16f * rings * edge;   // pale wood
+        r = 0.42f * rings * edge;
+        g = 0.28f * rings * edge;
+        b = 0.16f * rings * edge;   // pale wood
         light = 0.45f;
         ember = 0.15f * Noise.SmoothStep(0.5f, 1f, d / L.R);   // faint glow creeping in from the rim
         return true;
@@ -409,16 +494,18 @@ internal sealed class FireRenderer
         // Smooth noise scrolled upward each frame: where it is high the flame dies, which
         // carves the heat field into licking tongues.
         for (int y = 0; y < _coolH; y++)
-        for (int x = 0; x < W; x++)
         {
-            // n: medium-scale detail (frequency 0.10 across, 0.07 down = elongated vertically so tongues are tall).
-            float n = Noise.Fbm(x * 0.10f, y * 0.07f, 909, 3);
-            // m: large-scale variation so some regions of the fire are calmer/wilder than others.
-            float m = Noise.Value(x * 0.035f, y * 0.025f, 919);
-            // Cooling per row: always at least 0.004 (so heat always decays), up to 0.034 where noise is high.
-            // n^2.2 sharpens contrast: mostly small values with occasional strong cold spots that cut flames.
-            float c = 0.004f + 0.030f * MathF.Pow(n, 2.2f) * (0.6f + 0.8f * m);
-            _cool[y * W + x] = c;
+            for (int x = 0; x < W; x++)
+            {
+                // n: medium-scale detail (frequency 0.10 across, 0.07 down = elongated vertically so tongues are tall).
+                float n = Noise.Fbm(x * 0.10f, y * 0.07f, 909, 3);
+                // m: large-scale variation so some regions of the fire are calmer/wilder than others.
+                float m = Noise.Value(x * 0.035f, y * 0.025f, 919);
+                // Cooling per row: always at least 0.004 (so heat always decays), up to 0.034 where noise is high.
+                // n^2.2 sharpens contrast: mostly small values with occasional strong cold spots that cut flames.
+                float c = 0.004f + 0.030f * MathF.Pow(n, 2.2f) * (0.6f + 0.8f * m);
+                _cool[y * W + x] = c;
+            }
         }
         // Make the vertical wrap seamless: the last H/2 rows are cross-faded into the first H/2 rows, so when the
         // scroll wraps from the bottom to the top there is no visible jump.
@@ -428,7 +515,9 @@ internal sealed class FireRenderer
             float t = k / (float)blend;
             int yDst = _coolH - blend + k;
             for (int x = 0; x < W; x++)
+            {
                 _cool[yDst * W + x] = _cool[yDst * W + x] * (1 - t) + _cool[k * W + x] * t;
+            }
         }
     }
 
@@ -442,11 +531,15 @@ internal sealed class FireRenderer
         // travel up with the flames, which is what makes them look like they are being carried by the air.
         _scroll = (_scroll + 2) % _coolH;
 
-        float sumSrc = 0; int nSrc = 0;
+        float sumSrc = 0;
+        int nSrc = 0;
         for (int x = 0; x < W; x++)
         {
             int sy = _sourceY[x];
-            if (sy < 0) continue;
+            if (sy < 0)
+            {
+                continue;
+            }
             // Per-column fuel flicker: 45..100% (0.45 + 0.55*noise), noise moving in time at 0.9 units/s so
             // neighbouring columns vary smoothly, plus a slow overall gust 80..100% (frequency 0.35/s).
             float col = 0.45f + 0.55f * Noise.Value(x * 0.06f, time * 0.9f, 313);
@@ -455,10 +548,15 @@ internal sealed class FireRenderer
             for (int k = 0; k < 3; k++)   // inject heat into 3 rows so the source is thick enough not to be blurred away
             {
                 int y = sy + k;
-                if (y >= H) break;
+                if (y >= H)
+                {
+                    break;
+                }
+
                 float v = s * (0.75f + 0.25f * (float)_rng.NextDouble());   // +-25% random sparkle per cell
                 _heat[y * W + x] = v;
-                sumSrc += v; nSrc++;
+                sumSrc += v;
+                nSrc++;
             }
         }
         // Occasional flare-ups: 25% chance per step (about 7 per second), 2..6 columns wide, set to full heat.
@@ -467,7 +565,12 @@ internal sealed class FireRenderer
             int x0 = _ox0 + _rng.Next(Math.Max(1, _ox1 - _ox0));
             int w = 2 + _rng.Next(5);
             for (int x = x0; x < Math.Min(_ox1, x0 + w); x++)
-                if (_sourceY[x] >= 0) _heat[_sourceY[x] * W + x] = 1f;
+            {
+                if (_sourceY[x] >= 0)
+                {
+                    _heat[_sourceY[x] * W + x] = 1f;
+                }
+            }
         }
 
         // Propagate heat upward with a little sideways drift. Rows are processed top to bottom, so each row reads
@@ -481,7 +584,11 @@ internal sealed class FireRenderer
             int row = y * W, below = (y + 1) * W, below2 = (y + 2) * W, coolRow = cy * W;
             for (int x = _ox0 + 2; x < _ox1 - 2; x++)
             {
-                if (y >= _sourceY[x] && _sourceY[x] >= 0) continue;   // do not overwrite the fuel rows themselves
+                if (y >= _sourceY[x] && _sourceY[x] >= 0)
+                {
+                    continue;   // do not overwrite the fuel rows themselves
+                }
+
                 int xs = Math.Clamp(x + drift, _ox0 + 1, _ox1 - 2);
                 // The core of the "doom fire" algorithm: each cell is the average of 4 samples from below: the 3 cells
                 // under it (left, centre, right, shifted by wind) and the one 2 rows down. Averaging blurs sideways
@@ -521,7 +628,11 @@ internal sealed class FireRenderer
         {
             int row = y * W;
             float acc = 0;
-            for (int x = _ox0 - r; x <= _ox0 + r; x++) acc += src[row + Math.Clamp(x, _ox0, _ox1 - 1)];   // prime the window
+            for (int x = _ox0 - r; x <= _ox0 + r; x++)
+            {
+                acc += src[row + Math.Clamp(x, _ox0, _ox1 - 1)];   // prime the window
+            }
+
             for (int x = _ox0; x < _ox1; x++)
             {
                 dst[row + x] = acc * inv;
@@ -537,7 +648,11 @@ internal sealed class FireRenderer
         for (int x = _ox0; x < _ox1; x++)
         {
             float acc = 0;
-            for (int y = _oy0 - r; y <= _oy0 + r; y++) acc += src[Math.Clamp(y, _oy0, _oy1 - 1) * W + x];
+            for (int y = _oy0 - r; y <= _oy0 + r; y++)
+            {
+                acc += src[Math.Clamp(y, _oy0, _oy1 - 1) * W + x];
+            }
+
             for (int y = _oy0; y < _oy1; y++)
             {
                 dst[y * W + x] = acc * inv;
@@ -557,17 +672,23 @@ internal sealed class FireRenderer
         {
             int x = burst > 0 ? Math.Clamp(burstX + _rng.Next(-12, 13), _ox0 + 4, _ox1 - 5)   // within +-12 px of the burst point
                               : _ox0 + 4 + _rng.Next(_ox1 - _ox0 - 8);                          // anywhere in the opening
-            if (_sourceY[x] < 0) continue;
+            if (_sourceY[x] < 0)
+            {
+                continue;
+            }
+
             float life = 0.8f + 1.8f * (float)_rng.NextDouble();   // lives 0.8 .. 2.6 s
             _sparks.Add(new Spark
             {
-                X = x, Y = _sourceY[x] - 2,
+                X = x,
+                Y = _sourceY[x] - 2,
                 // Sideways speed +-10 px/s for idle sparks, +-35 px/s for burst sparks.
                 Vx = ((float)_rng.NextDouble() - 0.5f) * (burst > 0 ? 70 : 20),
                 // Upward speed 35..105 px/s (negative = up) for a 270 px tall frame; scaled by H/270 so the same
                 // fraction of the screen is travelled at any render resolution. Burst sparks are 1.4x faster.
                 Vy = -(35 + 70 * (float)_rng.NextDouble()) * (burst > 0 ? 1.4f : 1f) * H / 270f,
-                Life = life, MaxLife = life,
+                Life = life,
+                MaxLife = life,
             });
         }
         for (int i = _sparks.Count - 1; i >= 0; i--)   // iterate backwards so RemoveAt does not skip items
@@ -580,10 +701,17 @@ internal sealed class FireRenderer
             s.Vx *= 1 - 1.5f * dt;
             s.Vy *= 1 - 0.6f * dt;
             s.Vy -= 8f * dt;
-            s.X += s.Vx * dt; s.Y += s.Vy * dt;
+            s.X += s.Vx * dt;
+            s.Y += s.Vy * dt;
             // Remove when dead, when it leaves the top of the opening (4 px margin) or hits a side wall.
-            if (s.Life <= 0 || s.Y < _oy0 - 4 || s.X < _ox0 || s.X >= _ox1) _sparks.RemoveAt(i);
-            else _sparks[i] = s;
+            if (s.Life <= 0 || s.Y < _oy0 - 4 || s.X < _ox0 || s.X >= _ox1)
+            {
+                _sparks.RemoveAt(i);
+            }
+            else
+            {
+                _sparks[i] = s;
+            }
         }
     }
 
@@ -617,7 +745,9 @@ internal sealed class FireRenderer
                     float p = _pulseA[rowA + (x + sa) % W] * _pulseB[rowB + (x + W - sb) % W];
                     float k = e * (0.25f + 1.6f * p) * (0.75f + 0.25f * _flicker) * Brightness;
                     // Ember colour: orange-red (1.0, 0.30, 0.04), ADDED as emitted light.
-                    r += 1.00f * k; g += 0.30f * k; b += 0.04f * k;
+                    r += 1.00f * k;
+                    g += 0.30f * k;
+                    b += 0.04f * k;
                 }
 
                 float vis = _fireVis[i];
@@ -643,12 +773,18 @@ internal sealed class FireRenderer
         foreach (var s in _sparks)
         {
             int x = (int)s.X, y = (int)s.Y;
-            if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1) continue;
+            if (x < 1 || y < 1 || x >= W - 1 || y >= H - 1)
+            {
+                continue;
+            }
+
             float a = s.Life / s.MaxLife * Brightness;   // 1 when new, 0 when expired
             AddPixel(x, y, 1.0f * a, 0.65f * a, 0.25f * a);   // golden-yellow core
             float h = 0.35f * a;                              // the halo is 35% of the core
-            AddPixel(x + 1, y, h, h * 0.4f, 0); AddPixel(x - 1, y, h, h * 0.4f, 0);
-            AddPixel(x, y + 1, h, h * 0.4f, 0); AddPixel(x, y - 1, h, h * 0.4f, 0);
+            AddPixel(x + 1, y, h, h * 0.4f, 0);
+            AddPixel(x - 1, y, h, h * 0.4f, 0);
+            AddPixel(x, y + 1, h, h * 0.4f, 0);
+            AddPixel(x, y - 1, h, h * 0.4f, 0);
         }
     }
 

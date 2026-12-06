@@ -63,7 +63,8 @@ internal static class Noise
         {
             sum += Value(x, y, seed + i * 31) * amp;  // +31 per octave: a small prime offset so layers use different random values
             norm += amp;                              // running total of amplitudes, used to normalise back to 0..1
-            x *= 2.03f; y *= 2.03f;                   // "lacunarity": ~2 doubles frequency; 2.03 (not exactly 2) avoids layers lining up on the same lattice points
+            x *= 2.03f;
+            y *= 2.03f;                   // "lacunarity": ~2 doubles frequency; 2.03 (not exactly 2) avoids layers lining up on the same lattice points
             amp *= 0.5f;                              // "gain": each octave contributes half as much as the previous
         }
         return sum / norm;

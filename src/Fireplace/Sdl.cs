@@ -121,15 +121,27 @@ internal static unsafe partial class Sdl
         // The last two names let the same code run on Windows and macOS when developing.
         NativeLibrary.SetDllImportResolver(typeof(Sdl).Assembly, (name, asm, path) =>
         {
-            if (name != Lib) return IntPtr.Zero; // not ours: use the default resolution
+            if (name != Lib)
+            {
+                return IntPtr.Zero; // not ours: use the default resolution
+            }
+
             foreach (var candidate in new[] { "libSDL2-2.0.so.0", "libSDL2-2.0.so", "libSDL2.so", "SDL2.dll", "libSDL2.dylib" })
-                if (NativeLibrary.TryLoad(candidate, asm, path, out var h)) return h;
+            {
+                if (NativeLibrary.TryLoad(candidate, asm, path, out var h))
+                {
+                    return h;
+                }
+            }
+
             return IntPtr.Zero; // nothing found: the first SDL call will throw DllNotFoundException
         });
     }
 
     /// <summary>Does nothing by itself; calling it forces the static constructor above to install the library resolver before the first SDL call.</summary>
-    public static void EnsureLoaded() { /* triggers static ctor */ }
+    public static void EnsureLoaded()
+    { /* triggers static ctor */
+    }
 
     // ---- Core ----
     /// <summary>SDL_Init: start subsystems. Returns 0 on success, negative on failure.</summary>

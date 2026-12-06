@@ -26,16 +26,30 @@ internal static class Program
     private static int Main(string[] args)
     {
         Opt o;
-        try { o = Opt.Parse(args); }
+        try
+        {
+            o = Opt.Parse(args);
+        }
         catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; }
-        if (o.Help) { Opt.PrintHelp(); return 0; }
+        if (o.Help)
+        {
+            Opt.PrintHelp();
+            return 0;
+        }
 
         int frames = (int)Math.Round(o.Seconds * Fps);
         int fade = (int)Math.Round(o.FadeSeconds * Fps);       // cross-fade length in frames
         int warm = (int)Math.Round(o.WarmupSeconds * Fps);
-        if (fade < 1 || fade * 2 > frames) { Console.Error.WriteLine("--fade must be at least 1 frame and at most half of --seconds."); return 2; }
+        if (fade < 1 || fade * 2 > frames)
+        {
+            Console.Error.WriteLine("--fade must be at least 1 frame and at most half of --seconds.");
+            return 2;
+        }
         FadeStep = 1f / fade;                                   // per-frame increase of the cross-fade weight (see BlendAudio)
-        if (warm < fade) warm = fade;                           // need at least `fade` frames of "before the start"
+        if (warm < fade)
+        {
+            warm = fade;                           // need at least `fade` frames of "before the start"
+        }
 
         string work = Path.Combine(Path.GetTempPath(), "fireplace-export-" + Environment.ProcessId);
         Directory.CreateDirectory(work);
@@ -58,8 +72,10 @@ internal static class Program
             var tailAudio = new float[fade][];
             for (int i = 0; i < fade; i++)
             {
-                preVideo[i] = new uint[px]; tailVideo[i] = new uint[px];
-                preAudio[i] = new float[SamplesPerFrame * 2]; tailAudio[i] = new float[SamplesPerFrame * 2];
+                preVideo[i] = new uint[px];
+                tailVideo[i] = new uint[px];
+                preAudio[i] = new float[SamplesPerFrame * 2];
+                tailAudio[i] = new float[SamplesPerFrame * 2];
             }
 
             using var wav = new WavWriter(wavPath, FireAudio.SampleRate, 2);
@@ -81,7 +97,11 @@ internal static class Program
                 {
                     // Keep only the last `fade` warm-up frames, in a ring indexed by (n - (warm - fade)).
                     int k = n - (warm - fade);
-                    if (k >= 0) { Array.Copy(fire.Pixels, preVideo[k], px); Array.Copy(abuf, preAudio[k], abuf.Length); }
+                    if (k >= 0)
+                    {
+                        Array.Copy(fire.Pixels, preVideo[k], px);
+                        Array.Copy(abuf, preAudio[k], abuf.Length);
+                    }
                 }
                 else
                 {
@@ -124,17 +144,29 @@ internal static class Program
             }
             stdin.Close();
             ff.WaitForExit();
-            if (ff.ExitCode != 0) { Console.Error.WriteLine("ffmpeg (video) failed:\n" + ff.StandardError.ReadToEnd()); return 1; }
+            if (ff.ExitCode != 0)
+            {
+                Console.Error.WriteLine("ffmpeg (video) failed:\n" + ff.StandardError.ReadToEnd());
+                return 1;
+            }
             wav.Dispose();
 
             Console.WriteLine("Combining picture and sound...");
-            if (!Mux(o, videoTmp, wavPath)) return 1;
+            if (!Mux(o, videoTmp, wavPath))
+            {
+                return 1;
+            }
+
             Console.WriteLine($"Done: {Path.GetFullPath(o.Out)}  ({o.Seconds:F0} s, loops seamlessly)");
             return 0;
         }
         finally
         {
-            try { Directory.Delete(work, true); } catch { /* temp clean-up is best effort */ }
+            try
+            {
+                Directory.Delete(work, true);
+            }
+            catch { /* temp clean-up is best effort */ }
         }
     }
 
@@ -145,7 +177,9 @@ internal static class Program
         var ab = MemoryMarshal.AsBytes(a.AsSpan());
         var bb = MemoryMarshal.AsBytes(b.AsSpan());
         for (int i = 0; i < outBytes.Length; i++)
+        {
             outBytes[i] = (byte)((ab[i] * (256 - wb) + bb[i] * wb) >> 8);   // divide by 256
+        }
     }
 
     /// <summary>
@@ -182,8 +216,15 @@ internal static class Program
                       $"-vf scale={o.OutW}:{o.OutH}:flags=lanczos,noise=alls=3:allf=t " +
                       $"-c:v libx264 -preset {o.Preset} -crf {o.Crf} -pix_fmt yuv420p -g {Fps * 2} -movflags +faststart \"{outFile}\"";
         var psi = new ProcessStartInfo(o.Ffmpeg, args)
-        { RedirectStandardInput = true, RedirectStandardError = true, UseShellExecute = false };
-        try { return Process.Start(psi)!; }
+        {
+            RedirectStandardInput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false
+        };
+        try
+        {
+            return Process.Start(psi)!;
+        }
         catch (Exception e)
         {
             throw new InvalidOperationException($"Could not start '{o.Ffmpeg}': {e.Message}\nInstall ffmpeg (https://ffmpeg.org/download.html) and make sure it is on PATH, or pass --ffmpeg PATH.");
@@ -197,7 +238,11 @@ internal static class Program
         var p = Process.Start(new ProcessStartInfo(o.Ffmpeg, args) { RedirectStandardError = true, UseShellExecute = false })!;
         string err = p.StandardError.ReadToEnd();
         p.WaitForExit();
-        if (p.ExitCode != 0) { Console.Error.WriteLine("ffmpeg (mux) failed:\n" + err); return false; }
+        if (p.ExitCode != 0)
+        {
+            Console.Error.WriteLine("ffmpeg (mux) failed:\n" + err);
+            return false;
+        }
         return true;
     }
 }
@@ -213,7 +258,8 @@ internal sealed class WavWriter : IDisposable
     public WavWriter(string path, int rate, int channels)
     {
         _fs = File.Create(path);
-        _rate = rate; _channels = channels;
+        _rate = rate;
+        _channels = channels;
         _fs.Write(new byte[44]);   // placeholder for the 44-byte RIFF/WAVE header
     }
 
@@ -224,7 +270,8 @@ internal sealed class WavWriter : IDisposable
         for (int i = 0; i < samples.Length; i++)
         {
             short s = (short)Math.Clamp(samples[i] * 32767f, -32768f, 32767f);
-            buf[2 * i] = (byte)s; buf[2 * i + 1] = (byte)(s >> 8);
+            buf[2 * i] = (byte)s;
+            buf[2 * i + 1] = (byte)(s >> 8);
         }
         _fs.Write(buf);
         _dataBytes += buf.Length;
@@ -232,18 +279,27 @@ internal sealed class WavWriter : IDisposable
 
     public void Dispose()
     {
-        if (_closed) return;
+        if (_closed)
+        {
+            return;
+        }
+
         _closed = true;
         using var bw = new BinaryWriter(_fs, System.Text.Encoding.ASCII, leaveOpen: false);
         bw.Seek(0, SeekOrigin.Begin);
-        bw.Write("RIFF"u8); bw.Write((int)(36 + _dataBytes)); bw.Write("WAVE"u8);
-        bw.Write("fmt "u8); bw.Write(16);                  // fmt chunk is 16 bytes for plain PCM
+        bw.Write("RIFF"u8);
+        bw.Write((int)(36 + _dataBytes));
+        bw.Write("WAVE"u8);
+        bw.Write("fmt "u8);
+        bw.Write(16);                  // fmt chunk is 16 bytes for plain PCM
         bw.Write((short)1);                                // format 1 = PCM
-        bw.Write((short)_channels); bw.Write(_rate);
+        bw.Write((short)_channels);
+        bw.Write(_rate);
         bw.Write(_rate * _channels * 2);                   // bytes per second
         bw.Write((short)(_channels * 2));                  // bytes per sample frame
         bw.Write((short)16);                               // bits per sample
-        bw.Write("data"u8); bw.Write((int)_dataBytes);
+        bw.Write("data"u8);
+        bw.Write((int)_dataBytes);
     }
 }
 
@@ -282,19 +338,45 @@ internal sealed class Opt
             string Next() => i + 1 < a.Length ? a[++i] : throw new ArgumentException($"{s} needs a value");
             switch (s)
             {
-                case "-h": case "--help": o.Help = true; break;
-                case "--seconds": o.Seconds = double.Parse(Next(), inv); break;
-                case "--fade": o.FadeSeconds = double.Parse(Next(), inv); break;
-                case "--warmup": o.WarmupSeconds = double.Parse(Next(), inv); break;
-                case "--out": o.Out = Next(); break;
-                case "--size": (o.OutW, o.OutH) = Dim(Next()); break;
-                case "--render": (o.RenderW, o.RenderH) = Dim(Next()); break;
-                case "--volume": o.Volume = Math.Clamp(float.Parse(Next(), inv), 0f, 1f); break;
-                case "--crf": o.Crf = int.Parse(Next(), inv); break;
-                case "--preset": o.Preset = Next(); break;
-                case "--wav": o.WavPath = Next(); break;
-                case "--ffmpeg": o.Ffmpeg = Next(); break;
-                default: throw new ArgumentException($"Unknown option {s} (try --help)");
+                case "-h":
+                case "--help":
+                    o.Help = true;
+                    break;
+                case "--seconds":
+                    o.Seconds = double.Parse(Next(), inv);
+                    break;
+                case "--fade":
+                    o.FadeSeconds = double.Parse(Next(), inv);
+                    break;
+                case "--warmup":
+                    o.WarmupSeconds = double.Parse(Next(), inv);
+                    break;
+                case "--out":
+                    o.Out = Next();
+                    break;
+                case "--size":
+                    (o.OutW, o.OutH) = Dim(Next());
+                    break;
+                case "--render":
+                    (o.RenderW, o.RenderH) = Dim(Next());
+                    break;
+                case "--volume":
+                    o.Volume = Math.Clamp(float.Parse(Next(), inv), 0f, 1f);
+                    break;
+                case "--crf":
+                    o.Crf = int.Parse(Next(), inv);
+                    break;
+                case "--preset":
+                    o.Preset = Next();
+                    break;
+                case "--wav":
+                    o.WavPath = Next();
+                    break;
+                case "--ffmpeg":
+                    o.Ffmpeg = Next();
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown option {s} (try --help)");
             }
         }
         return o;
