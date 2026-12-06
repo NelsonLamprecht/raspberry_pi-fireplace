@@ -1,4 +1,4 @@
-namespace Fireplace.Export;
+namespace Fireplace.Video;
 
 /// <summary>Writes a 16-bit PCM WAV file incrementally (the header sizes are patched on close).</summary>
 internal sealed class WavWriter : IDisposable

@@ -20,6 +20,7 @@ install -m 0644 "$HERE/fireplace.service" /etc/systemd/system/fireplace.service
 
 # The fireplace owns tty1; keep the login prompt off it.
 systemctl disable --now getty@tty1.service 2>/dev/null || true
+systemctl disable --now fireplace-video.service 2>/dev/null || true   # in case the video loop was installed before
 systemctl daemon-reload
 systemctl enable fireplace.service
 systemctl restart fireplace.service

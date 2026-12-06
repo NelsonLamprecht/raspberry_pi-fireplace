@@ -1,4 +1,6 @@
-# Setup guide: Raspberry Pi 4B fireplace appliance
+# Setup guide: Raspberry Pi 4B fireplace appliance (generated fire)
+
+> **Looking for the realistic version?** Playing a real fireplace video on a loop is covered in [VIDEO.md](VIDEO.md). This guide is for the live generated fire; the OS choice and flashing steps (sections 1 and 2) are the same for both.
 
 ## 1. Which OS
 
@@ -79,59 +81,3 @@ The app is plain C# plus SDL2, so you can preview the picture and sound on a des
    Esc or Q quits. Useful flags: `--size 1920x1080`, `--render 640x360`, `--volume 0.5`, `--no-audio`.
 
 To mimic the Pi's load, watch the `--fps` figure: a desktop will show far more than 60, so what matters on the Pi is smoothness at its 60 Hz display refresh rate. Windows uses its own video and audio drivers automatically, so the `kmsdrm` and ALSA settings only apply on the Pi.
-
-## 10. Making a video + sound file on your PC (FireplaceExport)
-
-`src/Fireplace.Export` renders the same fire and sound offline, as fast as your computer can, into a **seamlessly looping MP4 with audio**. The picture and the sound are produced together, so sparks fly exactly when a pop is heard. Install [ffmpeg](https://ffmpeg.org/download.html) first (on Windows: `winget install Gyan.FFmpeg`, then reopen the terminal).
-
-```bash
-dotnet run --project src/Fireplace.Export -c Release -- --seconds 600 --out fireplace.mp4
-```
-
-- `--seconds 600` makes a 10 minute clip. Longer means less obvious repetition. A 1080p clip is roughly 1 to 2 MB per second at the default quality.
-- It renders around 200 frames per second on a normal PC (30 frames make one second of video), so 10 minutes takes a few minutes, plus encoding time.
-- To make it loop, the last 3 seconds are cross-faded with the 3 seconds that came just before the clip started (`--fade` changes this), for picture and sound.
-- Other options: `--size 3840x2160`, `--crf 16` (better, bigger), `--preset veryfast` (quicker encode), `--wav fire.wav` (also keep the audio on its own). Run with `--help` for the full list.
-
-The picture is the same stylised fire as the live app, only sharper (it is simulated at 480x270 and scaled with Lanczos). For a photo-real look, make the video in Blender or film a real fire, and keep this exporter for the sound and as a fallback.
-
-### Playing it on the Pi
-
-1. `sudo apt install mpv` on the Pi, and copy the file to `/opt/fireplace/fireplace.mp4`.
-2. Swap the services (only one should run):
-
-   ```bash
-   sudo install -m 0644 deploy/fireplace-video.service /etc/systemd/system/
-   sudo systemctl disable --now fireplace.service
-   sudo systemctl enable --now fireplace-video.service
-   ```
-
-The mpv setup is untested on real hardware. If it fails, check `journalctl -u fireplace-video -b` and try `mpv --vo=help` and `mpv --hwdec=help` for what your build supports. The H.264 clip is hardware-decoded on a Pi 4 when mpv picks the right decoder; H.264 is the safest choice because it is widely supported.
-
-## 11. Photo-real fire with Blender (FireplaceBlender)
-
-`blender/fireplace_scene.py` builds a brick fireplace with logs, embers and a physically simulated fire in [Blender](https://www.blender.org/download/) (free), and renders it with the Cycles path tracer. `src/Fireplace.Blender` is a C# program that runs it for you, makes the clip loop without a seam, adds the synthesised crackle and writes one MP4.
-
-```bash
-dotnet run --project src/Fireplace.Blender -c Release -- --seconds 120 --gpu --out fireplace-blender.mp4
-```
-
-You need Blender 4.x or newer and [ffmpeg](https://ffmpeg.org/download.html). The program finds Blender on `PATH`, in the `BLENDER` environment variable or in the usual Windows/macOS install folders; otherwise pass `--blender PATH`.
-
-Quality versus time (the main options):
-
-| Goal | Options |
-| --- | --- |
-| Quick look (minutes) | `--seconds 6 --size 960x540 --samples 32 --sim-res 64` |
-| Good | `--size 1920x1080 --samples 64 --sim-res 128` (the defaults) |
-| Best | `--samples 256 --sim-res 256` and a GPU (`--gpu`). Expect hours for a few minutes of video |
-
-- `--blend scene.blend` saves the scene so you can open it in Blender, move the camera, change the logs or tune the fire (the Fluid settings on the `FireDomain` object), then render from Blender itself.
-- `--no-fire` renders only the room and logs, a fast way to check the lighting and framing.
-- `--work DIR` keeps the rendered frames, and `--skip-render` re-encodes them without re-running Blender (handy to change the loop or quality).
-- A fluid simulation cannot repeat by itself, so the last `--fade` seconds (default 3) are cross-faded with the frames just before the clip starts, for picture and sound.
-
-**Please read:** this is the least tested part of the project. The room, logs, lighting, frame rendering, ffmpeg loop and audio were run end to end here with `--no-fire` on Blender 4.0. The fire simulation itself could not run in the environment I built this in (Blender's fluid engine failed there), so the fire settings are unproven. Expect to spend some time tuning them on your machine: flame height and brightness are mostly `burning_rate`, `temperature` and the `Emission Strength` multiplier in the `FireVolume` material, all in `blender/fireplace_scene.py`. If the fire fails to bake, send me the Blender output.
-
-Copy the finished MP4 to the Pi and play it as described in section 10.
-

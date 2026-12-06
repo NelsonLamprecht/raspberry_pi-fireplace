@@ -1,6 +1,6 @@
-# ALTERNATIVE to fireplace.service: loops a pre-rendered MP4 (made with FireplaceExport or Blender)
-# with mpv straight on the HDMI output. Use ONE of the two services, not both.
-# UNTESTED on real hardware: if mpv complains about the video driver, run `mpv --vo=help` and `mpv --hwdec=help`.
+# Plays /opt/fireplace/fireplace.mp4 in a loop, full screen on the HDMI output, with sound, from boot.
+# mpv draws straight to the screen through DRM/KMS, so no desktop is needed.
+# Use this OR fireplace.service (the generated fire), not both; install-video.sh switches them for you.
 [Unit]
 Description=Fireplace video loop (mpv on DRM/KMS)
 After=systemd-user-sessions.service sound.target
@@ -12,6 +12,8 @@ Type=simple
 User=fireplace
 Group=fireplace
 SupplementaryGroups=video render audio input tty
+
+# A logind session on tty1 is what lets an unprivileged program take over the screen.
 PAMName=login
 TTYPath=/dev/tty1
 TTYReset=yes
@@ -21,12 +23,14 @@ StandardInput=tty
 StandardOutput=journal
 StandardError=journal
 
-# --vo=drm      : draw directly on the screen, no desktop
-# --hwdec=auto-safe : use the Pi's hardware H.264/H.265 decoder when available
-# --loop-file=inf: repeat forever (the clip is made to loop seamlessly)
-# --audio-device : HDMI port 0, same card as /etc/asound.conf (change vc4hdmi0 to vc4hdmi1 for the other port)
+# --vo=drm            draw directly on the screen, no desktop
+# --hwdec=auto-safe   use the Pi's hardware video decoder if mpv can, otherwise decode in software (1080p30 is fine)
+# --fullscreen        fill the screen
+# --loop-file=inf     repeat forever; the clip is prepared to loop without a jump
+# --audio-device      HDMI port 0 (the one next to the USB-C power port); use vc4hdmi1 for the other port
+# --no-terminal, --no-osc, --really-quiet   no text, no on-screen controls
 ExecStart=/usr/bin/mpv --vo=drm --hwdec=auto-safe --fullscreen --loop-file=inf --no-terminal --no-osc --really-quiet \
-  --audio-device=alsa/hdmi:CARD=vc4hdmi0,DEV=0 /opt/fireplace/fireplace.mp4
+  --audio-device=alsa/hdmi:CARD=vc4hdmi0,DEV=0 --volume=100 /opt/fireplace/fireplace.mp4
 Restart=always
 RestartSec=3
 
