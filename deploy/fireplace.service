@@ -1,0 +1,35 @@
+[Unit]
+Description=Fireplace display (full-screen, HDMI video + audio)
+After=systemd-user-sessions.service sound.target
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+Type=simple
+User=fireplace
+Group=fireplace
+SupplementaryGroups=video render audio input tty
+
+# Run on the first virtual console so SDL's KMSDRM backend can take over the screen.
+# PAMName gives the service a logind session/seat, which is what grants DRM master
+# access without root and without a desktop.
+PAMName=login
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty
+StandardOutput=journal
+StandardError=journal
+
+Environment=SDL_VIDEODRIVER=kmsdrm
+Environment=SDL_AUDIODRIVER=alsa
+Environment=DOTNET_gcServer=0
+Environment=DOTNET_TieredPGO=1
+Environment=FIREPLACE_VOLUME=0.8
+ExecStart=/opt/fireplace/Fireplace
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
