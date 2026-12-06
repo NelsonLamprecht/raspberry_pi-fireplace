@@ -37,3 +37,5 @@ dotnet run --project src/Fireplace.Export -c Release -- --seconds 600 --out fire
 
 For a photo-real look, `src/Fireplace.Blender` renders a simulated fire in Blender. See section 11 of [docs/SETUP.md](docs/SETUP.md). This part is experimental.
 
+`src/Fireplace.Unreal` does the same with Unreal Engine 5 (Niagara Fluids fire, Lumen lighting, Movie Render Queue). See section 12 of [docs/SETUP.md](docs/SETUP.md). Also experimental.
+

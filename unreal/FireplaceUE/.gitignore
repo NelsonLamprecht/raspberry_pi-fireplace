@@ -1,0 +1,10 @@
+# Everything Unreal generates. The scene itself (Content/Fireplace) is rebuilt by fireplace_unreal.py, so it is
+# not committed either; delete this line if you start hand-editing the scene and want to keep it in git.
+Binaries/
+Build/
+DerivedDataCache/
+Intermediate/
+Saved/
+Content/
+*.sln
+.vs/

@@ -135,3 +135,64 @@ Quality versus time (the main options):
 
 Copy the finished MP4 to the Pi and play it as described in section 10.
 
+
+## 12. Film-quality fire with Unreal Engine 5 (FireplaceUnreal)
+
+`unreal/fireplace_unreal.py` builds the same fireplace as the Blender scene inside [Unreal Engine 5](https://www.unrealengine.com/download) (free for this kind of use), with a real 3D gas simulation for the fire (the Niagara Fluids "Grid 3D Gas Fire" template), Lumen global illumination and the Movie Render Queue for clean, motion-blurred frames. `src/Fireplace.Unreal` is a C# program that starts Unreal with that script, waits for the frames, then makes the loop, adds the crackle and writes one MP4, exactly like FireplaceBlender.
+
+```bash
+dotnet run --project src/Fireplace.Unreal -c Release -- --seconds 120 --out fireplace-unreal.mp4
+```
+
+### What you need
+
+- Windows with a DirectX 12 GPU (any GTX 1000 / RX 5000 or newer; Lumen is slow on older cards).
+- Unreal Engine 5.5 or newer from the Epic Games Launcher (written for 5.8). The program finds the newest `C:\Program Files\Epic Games\UE_5.x` by itself; otherwise set `UNREAL_EDITOR` or pass `--unreal "...\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"`.
+- [ffmpeg](https://ffmpeg.org/download.html) on `PATH` (or `--ffmpeg PATH`).
+
+Nothing has to be downloaded for the scene: the bricks, stone, bark, glowing cracks and embers are small HLSL snippets in the script, the shapes are the engine's own cubes and cylinders, and the fire is a copy of a template that ships with the engine.
+
+### The Unreal project
+
+`unreal/FireplaceUE` is a tiny Blueprint-only project (no C++, no Visual Studio needed). It only holds the project file and its settings; the scene is generated into its `Content/Fireplace` folder on the first run and is not committed to git:
+
+| Asset | What it is |
+| --- | --- |
+| `Fireplace_Map` | the level: fireplace, logs, embers, fire, lights, camera, post-process |
+| `NS_FireplaceFire` | your copy of the Niagara Fluids fire. Kept between runs, so edits you make to it in the Niagara editor survive |
+| `LS_Fireplace` | the Level Sequence: camera cut and the flickering intensity of the two fire lights |
+| `M_Brick`, `M_Stone`, `M_Bark`, ... | the materials |
+
+### Quality versus time
+
+| Goal | Options |
+| --- | --- |
+| Check the layout and light (minutes) | `--seconds 6 --size 960x540 --temporal 1 --no-fire` |
+| Check the fire | `--seconds 6 --size 960x540 --temporal 2` |
+| Good | the defaults: `--size 1920x1080 --temporal 8` |
+| Best | `--temporal 16 --spatial 2`, and hardware ray tracing (see below) |
+
+The first run compiles thousands of shaders (Niagara Fluids especially) and can sit for 20 minutes or more before the first frame appears. Later runs reuse them.
+
+### Tweaking it in the editor
+
+1. Run once with `--build-only`. This builds and saves the scene but renders nothing.
+2. Open `unreal/FireplaceUE/FireplaceUE.uproject` (double-click it; pick your engine version if asked). The fireplace level opens.
+3. Change whatever you like: move the camera, tune the fire (open `NS_FireplaceFire`; the fire's size, temperature, buoyancy and smoke are in its user parameters and the `Grid3D_Gas_CONTROLS` emitter), play with the lights or post-process volume. Save.
+4. Render with `--keep-scene`, which uses your saved level instead of building a new one. Without it, the level is rebuilt from the script (the fire asset is still kept).
+
+### Things you will probably need to tune
+
+This part could not be run where it was written (no Unreal, no GPU), so expect a round of adjustments. The fake-Unreal test only proved the C# side: settings file, launch, progress, result file, frame count, loop encode, audio and mux.
+
+- **Fire size and position.** The template's simulation box was not made for a fireplace. `--fire-scale 0.6` makes it smaller, `--fire-offset 0,0,-10` moves it 10 cm down (X away from the camera, Y right, Z up). In the editor you can also change the grid's world size on the fire actor's user parameters.
+- **Brightness.** The exposure is fixed so it does not pump with the flicker: `--exposure 4` is one stop brighter, `--exposure 6` one darker. The fire lights are 40 and 18 candelas (`build_lights` in the script) and the emissive embers/cracks use `glow = 60` (`build_scene`).
+- **If the fire template is not found**, check that the Niagara Fluids plugin is enabled (Edit > Plugins), or point `--fire-system` at any Niagara system, for example a free fire from Fab.
+- **Hardware ray tracing** (RTX / RX 6000 and newer) gives cleaner reflections and shadows: set `r.RayTracing` and `r.Lumen.HardwareRayTracing` to `True` in `unreal/FireplaceUE/Config/DefaultEngine.ini`.
+- If a step fails, the program prints the last lines of Unreal's log and keeps the whole log (`unreal.log` in the work folder). Send me that.
+
+### Using free Fab assets
+
+The script only uses engine content, so there is nothing to license. If you want real scanned bricks or logs, add items marked **Free** on [Fab](https://www.fab.com) to the project (Fab > Add to project), check the license on the item's page, then swap the material or mesh on the actors in the editor and render with `--keep-scene`.
+
+Copy the finished MP4 to the Pi and play it as described in section 10.

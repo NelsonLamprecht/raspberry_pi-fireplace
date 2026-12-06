@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Drives Unreal Engine 5 (builds a fireplace scene and renders it with the Movie Render Queue) and ffmpeg
+       (encodes a seamless loop) from C#, and adds the synthesised crackle as sound. Unreal itself is scripted in
+       Python: see /unreal. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <FireplaceTfm Condition="'$(FireplaceTfm)' == ''">net11.0</FireplaceTfm>
+    <TargetFramework>$(FireplaceTfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>FireplaceUnreal</AssemblyName>
+    <RootNamespace>Fireplace.Unreal</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="../Fireplace/FireAudio.cs" Link="Shared/FireAudio.cs" />
+    <Compile Include="../Fireplace.Export/WavWriter.cs" Link="Shared/WavWriter.cs" />
+    <Compile Include="../Shared/LoopVideo.cs" Link="Shared/LoopVideo.cs" />
+  </ItemGroup>
+
+  <!-- Ship the Python script and a template of the Unreal project next to the program, so a published copy works
+       outside the repository too (the project is then created under %LOCALAPPDATA%\FireplaceUE). -->
+  <ItemGroup>
+    <Content Include="../../unreal/fireplace_unreal.py" Link="unreal/fireplace_unreal.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../unreal/FireplaceUE/FireplaceUE.uproject" Link="unreal/FireplaceUE/FireplaceUE.uproject" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../unreal/FireplaceUE/Config/DefaultEngine.ini" Link="unreal/FireplaceUE/Config/DefaultEngine.ini" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>
