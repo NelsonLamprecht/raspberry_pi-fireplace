@@ -79,3 +79,32 @@ The app is plain C# plus SDL2, so you can preview the picture and sound on a des
    Esc or Q quits. Useful flags: `--size 1920x1080`, `--render 640x360`, `--volume 0.5`, `--no-audio`.
 
 To mimic the Pi's load, watch the `--fps` figure: a desktop will show far more than 60, so what matters on the Pi is smoothness at its 60 Hz display refresh rate. Windows uses its own video and audio drivers automatically, so the `kmsdrm` and ALSA settings only apply on the Pi.
+
+## 10. Making a video + sound file on your PC (FireplaceExport)
+
+`src/Fireplace.Export` renders the same fire and sound offline, as fast as your computer can, into a **seamlessly looping MP4 with audio**. The picture and the sound are produced together, so sparks fly exactly when a pop is heard. Install [ffmpeg](https://ffmpeg.org/download.html) first (on Windows: `winget install Gyan.FFmpeg`, then reopen the terminal).
+
+```bash
+dotnet run --project src/Fireplace.Export -c Release -- --seconds 600 --out fireplace.mp4
+```
+
+- `--seconds 600` makes a 10 minute clip. Longer means less obvious repetition. A 1080p clip is roughly 1 to 2 MB per second at the default quality.
+- It renders around 200 frames per second on a normal PC (30 frames make one second of video), so 10 minutes takes a few minutes, plus encoding time.
+- To make it loop, the last 3 seconds are cross-faded with the 3 seconds that came just before the clip started (`--fade` changes this), for picture and sound.
+- Other options: `--size 3840x2160`, `--crf 16` (better, bigger), `--preset veryfast` (quicker encode), `--wav fire.wav` (also keep the audio on its own). Run with `--help` for the full list.
+
+The picture is the same stylised fire as the live app, only sharper (it is simulated at 480x270 and scaled with Lanczos). For a photo-real look, make the video in Blender or film a real fire, and keep this exporter for the sound and as a fallback.
+
+### Playing it on the Pi
+
+1. `sudo apt install mpv` on the Pi, and copy the file to `/opt/fireplace/fireplace.mp4`.
+2. Swap the services (only one should run):
+
+   ```bash
+   sudo install -m 0644 deploy/fireplace-video.service /etc/systemd/system/
+   sudo systemctl disable --now fireplace.service
+   sudo systemctl enable --now fireplace-video.service
+   ```
+
+The mpv setup is untested on real hardware. If it fails, check `journalctl -u fireplace-video -b` and try `mpv --vo=help` and `mpv --hwdec=help` for what your build supports. The H.264 clip is hardware-decoded on a Pi 4 when mpv picks the right decoder; H.264 is the safest choice because it is widely supported.
+

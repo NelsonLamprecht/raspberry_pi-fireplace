@@ -26,3 +26,12 @@ To try it on a desktop (needs `libsdl2`): `dotnet run --project src/Fireplace --
 ## Options
 
 `--windowed`, `--size WxH`, `--render WxH` (default 480x270; 640x360 looks sharper), `--volume 0..1` (or `FIREPLACE_VOLUME`), `--no-audio`, `--fps`, `--audio-device`, `--video-driver`, `--audio-driver`. Esc or Q quits.
+
+## Make a video and sound file
+
+`src/Fireplace.Export` renders the same fire offline into a seamlessly looping MP4 with audio (needs ffmpeg). See section 10 of [docs/SETUP.md](docs/SETUP.md).
+
+```bash
+dotnet run --project src/Fireplace.Export -c Release -- --seconds 600 --out fireplace.mp4
+```
+

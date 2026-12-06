@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Offline exporter: renders the same procedural fire as the Pi app, as fast as the PC can,
+       into a seamlessly looping MP4 (video + audio) using ffmpeg. No SDL needed. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <FireplaceTfm Condition="'$(FireplaceTfm)' == ''">net11.0</FireplaceTfm>
+    <TargetFramework>$(FireplaceTfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>FireplaceExport</AssemblyName>
+    <RootNamespace>Fireplace.Export</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!-- Share the exact scene, flame simulation and audio synthesis with the Pi app. -->
+  <ItemGroup>
+    <Compile Include="../Fireplace/FireRenderer.cs" Link="Shared/FireRenderer.cs" />
+    <Compile Include="../Fireplace/FireAudio.cs" Link="Shared/FireAudio.cs" />
+    <Compile Include="../Fireplace/Noise.cs" Link="Shared/Noise.cs" />
+  </ItemGroup>
+
+</Project>

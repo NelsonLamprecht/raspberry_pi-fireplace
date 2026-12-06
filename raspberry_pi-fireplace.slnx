@@ -10,8 +10,10 @@
   <Folder Name="/deploy/">
     <File Path="deploy/asound.conf" />
     <File Path="deploy/fireplace.service" />
+    <File Path="deploy/fireplace-video.service" />
     <File Path="deploy/install.sh" />
     <File Path="scripts/publish.sh" />
   </Folder>
   <Project Path="src/Fireplace/Fireplace.csproj" />
+  <Project Path="src/Fireplace.Export/Fireplace.Export.csproj" />
 </Solution>
