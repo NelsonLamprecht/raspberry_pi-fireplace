@@ -28,6 +28,7 @@ import math
 import os
 import random
 import sys
+import warnings
 
 import bpy
 from mathutils import Vector
@@ -74,9 +75,15 @@ def parse_args():
 # ----------------------------------------------------------------------------------------------
 # Small helpers for building shader node trees
 # ----------------------------------------------------------------------------------------------
+# Blender 5.0 and newer: materials and worlds always have a node tree, and the old "use_nodes" switch is on its
+# way out (it warns "removed in Blender 6.0"). Older versions still need it switched on.
+NEEDS_USE_NODES = bpy.app.version < (5, 0, 0)
+
+
 def new_material(name):
     mat = bpy.data.materials.new(name)
-    mat.use_nodes = True
+    if NEEDS_USE_NODES:
+        mat.use_nodes = True
     nt = mat.node_tree
     nt.nodes.clear()
     return mat, nt
@@ -534,7 +541,8 @@ def configure_render(opt):
     scene.view_settings.exposure = -0.3
     # world: almost black room, so the fire provides the light
     world = bpy.data.worlds.new("World")
-    world.use_nodes = True
+    if NEEDS_USE_NODES:
+        world.use_nodes = True
     world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.004, 0.004, 0.006, 1)
     scene.world = world
     try:
@@ -545,11 +553,14 @@ def configure_render(opt):
 
 def add_glow(scene):
     """Glow around bright flames (compositor 'fog glow')."""
-    if hasattr(scene, "compositing_node_group"):                  # Blender 5.x
+    if not NEEDS_USE_NODES:                                        # Blender 5.x
+        # Blender 5.3 still uses scene.compositing_node_group but warns that it will be removed in 6.0 and
+        # offers no replacement yet. We keep it (the whole glow step is optional, see the caller's try/except)
+        # and silence just that one warning so the console stays readable.
+        warnings.filterwarnings("ignore", message=".*compositing_node_group.*", category=DeprecationWarning)
         tree = bpy.data.node_groups.new("Compositor", "CompositorNodeTree")
         scene.compositing_node_group = tree
         tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
-        group_in = None
         out = tree.nodes.new("NodeGroupOutput")
         rl = tree.nodes.new("CompositorNodeRLayers")
         glare = tree.nodes.new("CompositorNodeGlare")
@@ -564,13 +575,19 @@ def add_glow(scene):
         comp = tree.nodes.new("CompositorNodeComposite")
         tree.links.new(rl.outputs["Image"], glare.inputs["Image"])
         tree.links.new(glare.outputs["Image"], comp.inputs["Image"])
-    try_set(glare, "glare_type", "FOG_GLOW")
-    try_set(glare, "quality", "HIGH")
-    try_set(glare, "threshold", 1.0)
-    try_set(glare, "mix", -0.6)
-    for name, value in (("Threshold", 1.0), ("Strength", 0.4)):
-        if name in glare.inputs:
-            glare.inputs[name].default_value = value
+    if "Type" in glare.inputs:
+        # Blender 5.x: the glare settings became node inputs (the type is a menu input).
+        for name, value in (("Type", "Fog Glow"), ("Quality", "High"), ("Threshold", 1.0), ("Strength", 0.4)):
+            try:
+                glare.inputs[name].default_value = value
+            except (KeyError, TypeError):
+                print("note: glare input '{}' could not be set; skipped".format(name))
+    else:
+        # Blender 4.x: they are properties on the node.
+        try_set(glare, "glare_type", "FOG_GLOW")
+        try_set(glare, "quality", "HIGH")
+        try_set(glare, "threshold", 1.0)
+        try_set(glare, "mix", -0.6)
 
 
 def main():
