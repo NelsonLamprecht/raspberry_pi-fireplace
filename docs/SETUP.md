@@ -69,11 +69,10 @@ cd ~/fireplace && sudo ./install.sh ./Fireplace
 The app is plain C# plus SDL2, so you can preview the picture and sound on a desktop before touching the Pi.
 
 1. Install the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0).
-2. **Windows only:** download the SDL2 runtime (`SDL2-2.30.x-win32-x64.zip`, any 2.0.18 or newer) from <https://github.com/libsdl-org/SDL/releases> and put **`SDL2.dll`** next to the built program. `SDL2.dll` is the Windows build of the SDL2 library; on the Pi the same library is the `libsdl2-2.0-0` package. On Linux install `libsdl2-2.0-0` and on macOS `brew install sdl2`.
-   Copy `SDL2.dll` into `src\Fireplace\` (the project copies it next to the program on build; it is git-ignored), then:
+2. **Windows only:** download the SDL2 runtime (`SDL2-2.30.x-win32-x64.zip`, any 2.0.18 or newer) from <https://github.com/libsdl-org/SDL/releases>. `SDL2.dll` is the Windows build of the SDL2 library; on the Pi the same library is the `libsdl2-2.0-0` package. On Linux install `libsdl2-2.0-0` and on macOS `brew install sdl2`.
+3. Copy `SDL2.dll` into `src\Fireplace\` (the project copies it next to the program on build; the file is git-ignored), then run it in a window:
 
-
-   copy SDL2.dll src\Fireplace\bin\Release\net11.0\
+   ```powershell
    dotnet run --project src/Fireplace -c Release -- --windowed --fps
    ```
 
