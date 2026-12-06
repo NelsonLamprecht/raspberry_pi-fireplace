@@ -1,0 +1,10 @@
+<Project>
+
+  <!-- Make the style rules in .editorconfig part of every build, so violations show up as
+       warnings (in Visual Studio, Rider, VS Code and on the command line). -->
+  <PropertyGroup>
+    <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <AnalysisLevel>latest</AnalysisLevel>
+  </PropertyGroup>
+
+</Project>

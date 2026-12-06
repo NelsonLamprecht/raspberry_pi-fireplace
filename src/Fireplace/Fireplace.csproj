@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <FireplaceTfm Condition="'$(FireplaceTfm)' == ''">net11.0</FireplaceTfm>
+    <TargetFramework>$(FireplaceTfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Fireplace</AssemblyName>
+    <RootNamespace>Fireplace</RootNamespace>
+
+    <!-- Small, fast-starting runtime for an appliance -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+
+  <!-- dotnet publish -c Release -r linux-arm64 gives a self-contained single file:
+       the Pi needs no .NET install. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <!-- Windows desktop testing: drop SDL2.dll (from the SDL2 "win32-x64" runtime zip) into this folder
+       and it is copied next to Fireplace.exe on build, run and publish. Ignored if the file is absent. -->
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/SDL2.dll')">
+    <None Include="SDL2.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="SDL2.dll" />
+  </ItemGroup>
+
+</Project>
