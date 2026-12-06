@@ -28,4 +28,10 @@
     <DebugType>none</DebugType>
   </PropertyGroup>
 
+  <!-- Windows desktop testing: drop SDL2.dll (from the SDL2 "win32-x64" runtime zip) into this folder
+       and it is copied next to Fireplace.exe on build, run and publish. Ignored if the file is absent. -->
+  <ItemGroup Condition="Exists('$(MSBuildProjectDirectory)/SDL2.dll')">
+    <None Include="SDL2.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Link="SDL2.dll" />
+  </ItemGroup>
+
 </Project>

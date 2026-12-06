@@ -425,3 +425,4 @@ FodyWeavers.xsd
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
 out/
+src/Fireplace/SDL2.dll
