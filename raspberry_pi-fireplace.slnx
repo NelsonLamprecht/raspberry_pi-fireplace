@@ -1,0 +1,17 @@
+<Solution>
+  <Folder Name="/docs/">
+    <File Path="docs/SETUP.md" />
+    <File Path="docs/preview.png" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="README.md" />
+    <File Path=".gitignore" />
+  </Folder>
+  <Folder Name="/deploy/">
+    <File Path="deploy/asound.conf" />
+    <File Path="deploy/fireplace.service" />
+    <File Path="deploy/install.sh" />
+    <File Path="scripts/publish.sh" />
+  </Folder>
+  <Project Path="src/Fireplace/Fireplace.csproj" />
+</Solution>
