@@ -147,7 +147,7 @@ dotnet run --project src/Fireplace.Unreal -c Release -- --seconds 120 --out fire
 ### What you need
 
 - Windows with a DirectX 12 GPU (any GTX 1000 / RX 5000 or newer; Lumen is slow on older cards).
-- Unreal Engine 5.5 or newer from the Epic Games Launcher (written for 5.8). The program finds the newest `C:\Program Files\Epic Games\UE_5.x` by itself; otherwise set `UNREAL_EDITOR` or pass `--unreal "...\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"`.
+- Unreal Engine 5.5 or newer from the Epic Games Launcher (written for 5.8). The program finds the newest engine by itself (from the launcher's install list, or `Epic Games\UE_5.x` under Program Files, your user folder or a drive root); otherwise set `UNREAL_EDITOR` or pass `--unreal "...\Engine\Binaries\Win64\UnrealEditor-Cmd.exe"`.
 - [ffmpeg](https://ffmpeg.org/download.html) on `PATH` (or `--ffmpeg PATH`).
 
 Nothing has to be downloaded for the scene: the bricks, stone, bark, glowing cracks and embers are small HLSL snippets in the script, the shapes are the engine's own cubes and cylinders, and the fire is a copy of a template that ships with the engine.

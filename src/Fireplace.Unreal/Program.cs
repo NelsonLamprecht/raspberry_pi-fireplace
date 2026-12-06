@@ -124,7 +124,8 @@ internal static class Program
         string? editor = FindUnreal(o.Unreal);
         if (editor == null)
         {
-            Console.Error.WriteLine("Could not find Unreal Engine. Install it from the Epic Games Launcher (Unreal Engine 5.5 or newer) and either\n" +
+            Console.Error.WriteLine("Could not find Unreal Engine (looked in the Epic Games Launcher's install list, Program Files and\n" +
+                                    "<your user folder>\\Epic Games). Install Unreal Engine 5.5 or newer from the launcher, or\n" +
                                     "set the UNREAL_EDITOR environment variable or pass\n" +
                                     "  --unreal \"C:\\Program Files\\Epic Games\\UE_5.8\\Engine\\Binaries\\Win64\\UnrealEditor-Cmd.exe\"");
             return false;
@@ -321,28 +322,90 @@ internal static class Program
             }
         }
 
-        // The Epic Games Launcher installs to "C:\Program Files\Epic Games\UE_5.x". Pick the newest version; the
-        // folder names are compared as version numbers so that UE_5.10 would beat UE_5.9 (plain text would not).
         if (OperatingSystem.IsWindows())
         {
-            string epic = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Epic Games");
-            if (Directory.Exists(epic))
+            // Every engine the Epic Games Launcher knows about, wherever it was installed, plus the usual folders
+            // in case the launcher's list is missing. The newest version wins.
+            var installs = new List<string>();
+            installs.AddRange(LauncherInstalls());
+            var roots = new List<string>
             {
-                var installs = Directory.GetDirectories(epic, "UE_*")
-                    .Select(d => (Dir: d, Ver: Version.TryParse(Path.GetFileName(d)[3..], out var v) ? v : new Version(0, 0)))
-                    .OrderByDescending(x => x.Ver);
-                foreach (var install in installs)
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Epic Games"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Epic Games"),
+            };
+            foreach (var drive in DriveInfo.GetDrives())
+            {
+                if (drive.DriveType == DriveType.Fixed)
                 {
-                    string candidate = Path.Combine(install.Dir, "Engine", "Binaries", "Win64", exe);
-                    if (File.Exists(candidate))
-                    {
-                        return candidate;
-                    }
+                    roots.Add(Path.Combine(drive.RootDirectory.FullName, "Epic Games"));
+                    roots.Add(Path.Combine(drive.RootDirectory.FullName, "Program Files", "Epic Games"));
+                }
+            }
+
+            foreach (string root in roots)
+            {
+                if (Directory.Exists(root))
+                {
+                    installs.AddRange(Directory.GetDirectories(root, "UE_*"));
+                }
+            }
+
+            // Compare folder names as version numbers so that UE_5.10 would beat UE_5.9 (plain text would not).
+            var newestFirst = installs
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(d => (Dir: d, Ver: EngineVersion(d)))
+                .OrderByDescending(x => x.Ver);
+            foreach (var install in newestFirst)
+            {
+                string candidate = Path.Combine(install.Dir, "Engine", "Binaries", "Win64", exe);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
                 }
             }
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Reads the Epic Games Launcher's own list of installed apps (a JSON file in ProgramData) and returns the folders of
+    /// the Unreal Engine installs ("AppName": "UE_5.8", "InstallLocation": "...").
+    /// </summary>
+    private static IEnumerable<string> LauncherInstalls()
+    {
+        string dat = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                                  "Epic", "UnrealEngineLauncher", "LauncherInstalled.dat");
+        var found = new List<string>();
+        try
+        {
+            if (File.Exists(dat))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(dat));
+                foreach (var item in doc.RootElement.GetProperty("InstallationList").EnumerateArray())
+                {
+                    string app = item.TryGetProperty("AppName", out var a) ? a.GetString() ?? "" : "";
+                    string where = item.TryGetProperty("InstallLocation", out var l) ? l.GetString() ?? "" : "";
+                    if (app.StartsWith("UE_", StringComparison.OrdinalIgnoreCase) && where.Length > 0)
+                    {
+                        found.Add(where);
+                    }
+                }
+            }
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"note: could not read {dat}: {e.Message}");
+        }
+
+        return found;
+    }
+
+    /// <summary>"...\UE_5.8" -> 5.8; anything else -> 0.0, so it sorts last.</summary>
+    private static Version EngineVersion(string dir)
+    {
+        string name = Path.GetFileName(dir.TrimEnd('\\', '/'));
+        return name.StartsWith("UE_", StringComparison.OrdinalIgnoreCase) && Version.TryParse(name[3..], out var v) ? v : new Version(0, 0);
     }
 
     /// <summary>
