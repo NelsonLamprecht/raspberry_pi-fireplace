@@ -35,3 +35,5 @@ To try it on a desktop (needs `libsdl2`): `dotnet run --project src/Fireplace --
 dotnet run --project src/Fireplace.Export -c Release -- --seconds 600 --out fireplace.mp4
 ```
 
+For a photo-real look, `src/Fireplace.Blender` renders a simulated fire in Blender. See section 11 of [docs/SETUP.md](docs/SETUP.md). This part is experimental.
+

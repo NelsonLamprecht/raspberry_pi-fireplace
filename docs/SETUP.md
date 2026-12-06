@@ -108,3 +108,30 @@ The picture is the same stylised fire as the live app, only sharper (it is simul
 
 The mpv setup is untested on real hardware. If it fails, check `journalctl -u fireplace-video -b` and try `mpv --vo=help` and `mpv --hwdec=help` for what your build supports. The H.264 clip is hardware-decoded on a Pi 4 when mpv picks the right decoder; H.264 is the safest choice because it is widely supported.
 
+## 11. Photo-real fire with Blender (FireplaceBlender)
+
+`blender/fireplace_scene.py` builds a brick fireplace with logs, embers and a physically simulated fire in [Blender](https://www.blender.org/download/) (free), and renders it with the Cycles path tracer. `src/Fireplace.Blender` is a C# program that runs it for you, makes the clip loop without a seam, adds the synthesised crackle and writes one MP4.
+
+```bash
+dotnet run --project src/Fireplace.Blender -c Release -- --seconds 120 --gpu --out fireplace-blender.mp4
+```
+
+You need Blender 4.x or newer and [ffmpeg](https://ffmpeg.org/download.html). The program finds Blender on `PATH`, in the `BLENDER` environment variable or in the usual Windows/macOS install folders; otherwise pass `--blender PATH`.
+
+Quality versus time (the main options):
+
+| Goal | Options |
+| --- | --- |
+| Quick look (minutes) | `--seconds 6 --size 960x540 --samples 32 --sim-res 64` |
+| Good | `--size 1920x1080 --samples 64 --sim-res 128` (the defaults) |
+| Best | `--samples 256 --sim-res 256` and a GPU (`--gpu`). Expect hours for a few minutes of video |
+
+- `--blend scene.blend` saves the scene so you can open it in Blender, move the camera, change the logs or tune the fire (the Fluid settings on the `FireDomain` object), then render from Blender itself.
+- `--no-fire` renders only the room and logs, a fast way to check the lighting and framing.
+- `--work DIR` keeps the rendered frames, and `--skip-render` re-encodes them without re-running Blender (handy to change the loop or quality).
+- A fluid simulation cannot repeat by itself, so the last `--fade` seconds (default 3) are cross-faded with the frames just before the clip starts, for picture and sound.
+
+**Please read:** this is the least tested part of the project. The room, logs, lighting, frame rendering, ffmpeg loop and audio were run end to end here with `--no-fire` on Blender 4.0. The fire simulation itself could not run in the environment I built this in (Blender's fluid engine failed there), so the fire settings are unproven. Expect to spend some time tuning them on your machine: flame height and brightness are mostly `burning_rate`, `temperature` and the `Emission Strength` multiplier in the `FireVolume` material, all in `blender/fireplace_scene.py`. If the fire fails to bake, send me the Blender output.
+
+Copy the finished MP4 to the Pi and play it as described in section 10.
+
