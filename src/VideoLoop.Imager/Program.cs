@@ -30,6 +30,9 @@ catch (OperationCanceledException)
 catch (Exception e)
 {
     Console.Error.WriteLine($"\nError: {e.Message}");
+
+    // Where it failed, so a report like this one can be traced straight to the line.
+    Console.Error.WriteLine(e.StackTrace);
     return 1;
 }
 
@@ -54,6 +57,9 @@ static async Task<int> RunAsync(string[] args, CancellationToken cancel)
         Console.Error.WriteLine(platform.ElevationHint);
         return 1;
     }
+
+    // List the disks once now, so a problem there shows up before the long download, not after it.
+    platform.List(settings);
 
     // Everything that could fail is checked before any card is touched.
     var job = new ImagerJob(settings);
