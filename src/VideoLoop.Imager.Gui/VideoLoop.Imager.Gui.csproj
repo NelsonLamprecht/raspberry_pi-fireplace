@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Video Loop imager with a window (Avalonia, so the same program runs on Windows, macOS and Linux).
+       Pick a video and a card, fill in Wi-Fi and log-in details, press Write. Needs administrator rights on
+       Windows (it asks at start) and sudo on macOS and Linux. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
+    <TargetFramework>$(VideoLoopTfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>VideoLoopImager</AssemblyName>
+    <RootNamespace>VideoLoop.Imager.Gui</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Avalonia checks bindings when compiling, so a typo in the window's XAML is a build error. -->
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../VideoLoop.Imager.Core/VideoLoop.Imager.Core.csproj" />
+  </ItemGroup>
+
+  <!-- `dotnet publish -r win-x64` (or osx-arm64, linux-x64) gives a self-contained program. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+</Project>

@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Everything the imager does, shared by the command-line tool (VideoLoop.Imager) and the window
+       (VideoLoop.Imager.Gui): get Raspberry Pi OS, bundle mpv for an offline first boot, write a card on
+       Windows, macOS or Linux, and add the player, the video and the cloud-init first-boot files. -->
+  <PropertyGroup>
+    <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
+    <TargetFramework>$(VideoLoopTfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>VideoLoop.Imager</RootNamespace>
+    <!-- Lets the Windows P/Invoke declarations use LibraryImport (source-generated marshalling). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- Same version family as the .NET it targets. (The 10.x package is only used when building with the .NET 10 SDK.) -->
+  <PropertyGroup>
+    <ManagementVersion Condition="'$(VideoLoopTfm)' == 'net11.0'">11.0.0</ManagementVersion>
+    <ManagementVersion Condition="'$(ManagementVersion)' == ''">10.0.0</ManagementVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Windows only (WMI): which disks are removable, their sizes, and which drive letters live on them. -->
+    <PackageReference Include="System.Management" Version="$(ManagementVersion)" />
+    <!-- Reads the .img.xz that Raspberry Pi publishes and Debian's Packages.xz lists (.NET has no xz). -->
+    <PackageReference Include="SharpCompress" Version="0.50.12" />
+  </ItemGroup>
+
+</Project>
