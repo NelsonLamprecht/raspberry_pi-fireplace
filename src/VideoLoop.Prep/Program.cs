@@ -2,10 +2,10 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 
-namespace Fireplace.Video;
+namespace VideoLoop.Prep;
 
 /// <summary>
-/// Prepares a fireplace video for the Raspberry Pi:
+/// Prepares a video for the Raspberry Pi:
 ///
 ///   1. ffprobe reads the clip: length, frame rate, size, and whether it has sound.
 ///   2. ffmpeg makes it loop without a visible jump. The clip is "cross-dissolved" onto itself: its last F frames
@@ -80,7 +80,7 @@ internal static class Program
         Console.WriteLine($"Clip: {probe.Width}x{probe.Height}, {probe.Fps:F2} fps, {probe.Duration:F1} s, sound: {(probe.HasAudio ? "yes" : "no")}");
         Console.WriteLine($"Making: {o.Width}x{o.Height}, {fps:F2} fps, {outSeconds:F1} s loop, sound: {audioMode}");
 
-        string work = Path.Combine(Path.GetTempPath(), "fireplace-video-" + Environment.ProcessId);
+        string work = Path.Combine(Path.GetTempPath(), "videoloop-prep-" + Environment.ProcessId);
         Directory.CreateDirectory(work);
         try
         {
@@ -324,7 +324,7 @@ internal sealed class Opt
 {
     public bool Help;
     public string? Input;
-    public string Out = "fireplace.mp4", Ffmpeg = "ffmpeg", Ffprobe = "ffprobe", Preset = "slow", Audio = "auto", MaxRate = "10M";
+    public string Out = "loop.mp4", Ffmpeg = "ffmpeg", Ffprobe = "ffprobe", Preset = "slow", Audio = "auto", MaxRate = "10M";
     public int Width = 1920, Height = 1080, Crf = 18;
     public double FadeSeconds = 2;
     public float Volume = 0.8f;
@@ -332,10 +332,10 @@ internal sealed class Opt
     public double PreviewSeconds = 20;
 
     public static void PrintHelp() => Console.WriteLine("""
-        FireplaceVideo - turn a fireplace video into a seamless, Pi-friendly 1080p H.264 loop with crackling sound
+        VideoLoopPrep - turn a video into a seamless, Pi-friendly 1080p H.264 loop with crackling sound
 
           --input FILE|URL     the clip to prepare (required). A file you downloaded, or a direct video URL
-          --out FILE.mp4       result (default fireplace.mp4)
+          --out FILE.mp4       result (default loop.mp4)
           --fade N             seconds of cross-dissolve at the loop point (default 2)
           --audio MODE         auto (default): keep the clip's sound if it has any, otherwise synthesise crackle
                                keep: use the clip's own sound   synth: synthesised crackle   none: silent
@@ -416,7 +416,7 @@ internal sealed class Opt
                     o.Ffprobe = Next();
                     break;
                 default:
-                    // a bare argument is taken as the input file, so "FireplaceVideo clip.mp4" works
+                    // a bare argument is taken as the input file, so "VideoLoopPrep clip.mp4" works
                     if (!s.StartsWith('-') && o.Input == null)
                     {
                         o.Input = s;

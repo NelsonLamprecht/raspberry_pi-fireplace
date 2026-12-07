@@ -1,4 +1,4 @@
-namespace Fireplace.Video;
+namespace VideoLoop.Prep;
 
 /// <summary>Writes a 16-bit PCM WAV file incrementally (the header sizes are patched on close).</summary>
 internal sealed class WavWriter : IDisposable

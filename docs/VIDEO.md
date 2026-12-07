@@ -1,16 +1,16 @@
-# Play a real fireplace video on the Pi, on a loop
+# Play any video on a loop on the Pi
 
-This is the realistic option: a real fireplace clip (for example a free one from Pexels), prepared so it loops without a visible jump and plays from boot on the Pi's HDMI output, with sound.
+Video Loop turns a Pi into a single-purpose looping video player. The example used throughout is a fireplace clip (for example a free one from Pexels), but any video works. The clip is prepared so it loops without a visible jump and plays from boot on the Pi's HDMI output, with sound.
 
 Two steps: **prepare** the clip on your PC (section 2), then **install** it on the Pi (section 4). Sections 1 and 3 are one-time setup.
 
-## 0. The clip
+## 0. The clip (the fireplace example)
 
 Pexels videos are free to use under the [Pexels license](https://www.pexels.com/license/). Please read it yourself before relying on it. This repository does not contain the clip, and `*.mp4` files are git-ignored so nobody commits one by accident.
 
 1. Open the clip page in your browser: <https://www.pexels.com/video/burning-logs-in-a-fireplace-13270910/>
 2. Use **Free Download** and pick a size. 1920x1080 (HD) is enough, because the Pi plays 1080p; a 4K download only makes the preparation slower.
-3. Save it next to the repository, for example as `pexels-fireplace.mp4`.
+3. Save it next to the repository, for example as `pexels-loop.mp4`.
 
 Longer clips hide the loop better. If the clip is short, the repetition is easier to notice, although the loop point itself is blended away.
 
@@ -24,7 +24,7 @@ Longer clips hide the loop better. If the clip is short, the repetition is easie
 From the repository folder:
 
 ```bash
-dotnet run --project src/Fireplace.Video -c Release -- --input pexels-fireplace.mp4 --out fireplace.mp4
+dotnet run --project src/VideoLoop.Prep -c Release -- --input pexels-loop.mp4 --out loop.mp4
 ```
 
 What it does, and what it prints first:
@@ -36,11 +36,11 @@ What it does, and what it prints first:
 
 Other options: `--crf 16` (better quality, bigger file), `--preset veryfast` (quicker, bigger file), `--size 1280x720`. Run it with `--help` for the full list.
 
-Preview `fireplace.mp4` on your PC with any video player set to repeat, and listen to the loop point.
+Preview `loop.mp4` on your PC with any video player set to repeat, and listen to the loop point.
 
 ### Sound options
 
-- **Hear the built-in crackle first** (takes a second, no video needed): `dotnet run --project src/Fireplace.Video -c Release -- --sound-preview crackle.wav --preview-seconds 30`, then play `crackle.wav`. It is a warm low roar, many small tonal clicks, and louder pops now and then, with almost no hiss.
+- **Hear the built-in crackle first** (takes a second, no video needed): `dotnet run --project src/VideoLoop.Prep -c Release -- --sound-preview crackle.wav --preview-seconds 30`, then play `crackle.wav`. It is a warm low roar, many small tonal clicks, and louder pops now and then, with almost no hiss.
 - **Quieter or louder:** `--volume 0.5` and so on. The TV volume is the other control.
 - **Use a real fire recording instead** (the most natural sound): `--audio-file crackling-fire.wav`. Any WAV, MP3 or FLAC works, and it is looped with the same cross-fade. It must be at least as long as the finished loop plus the fade (a few minutes is plenty). Free recordings are on [freesound.org](https://freesound.org/): search "fireplace crackling", filter the license to **Creative Commons 0**, and check the license on the sound's own page before you use it. I have not checked any particular recording.
 
@@ -49,41 +49,53 @@ Preview `fireplace.mp4` on your PC with any video player set to repeat, and list
 Use **Raspberry Pi OS Lite (64-bit)** (Debian 13 "Trixie"). It has no desktop, uses about 2 GB of the 16 GB card, and the Pi's video and HDMI sound drivers work out of the box, so it is the least work to get right. Ubuntu Server 26.04 LTS for Raspberry Pi should also work with the same steps (it uses `apt` and systemd too), but it is heavier and boots slower.
 
 1. Install Raspberry Pi Imager on your PC and choose **Raspberry Pi 4**, then **Raspberry Pi OS Lite (64-bit)**.
-2. In the customisation step set a hostname (for example `fireplace`), a user and password, Wi-Fi if needed, and **enable SSH**.
+2. In the customisation step set a hostname (for example `videoloop`), a user and password, Wi-Fi if needed, and **enable SSH**.
 3. Write the card, put it in the Pi and connect it to the TV.
 
 Plug the Pi into the TV's HDMI input (on a Pi 4, port **HDMI 0**, the micro-HDMI connector closest to the USB-C power port, gives sound with the default settings) and power it on.
 
 ## 4. Install on the Pi
 
-Copy the video and the install files over, then run the installer:
+A small .NET program, the **video loop host**, starts at boot, launches `mpv` full screen on a loop, checks on it every few seconds, and restarts it if it exits or freezes (waiting a little longer after each repeated failure, up to a minute).
+
+On your PC, build the host for the Pi (needs the .NET 11 SDK; the Pi needs no .NET install). From the repository root:
+
+```powershell
+.\deploy\publish.ps1        # Windows (on Linux or macOS: ./deploy/publish.sh)
+```
+
+This gathers everything the Pi needs into `artifacts/pi`. Copy that folder and the video over, then run the installer:
 
 ```bash
-scp fireplace.mp4 deploy/install-video.sh deploy/fireplace-video.service deploy/asound.conf <user>@<hostname>.local:~/
+scp -r artifacts/pi loop.mp4 <user>@<hostname>.local:~/
 ssh <user>@<hostname>.local
-chmod +x install-video.sh && sudo ./install-video.sh ./fireplace.mp4
+cd pi && chmod +x install.sh VideoLoopHost && sudo ./install.sh ../loop.mp4 ./VideoLoopHost
 ```
 
 The installer:
 
 - installs `mpv` (the player) and the sound tools,
-- creates an unprivileged `fireplace` user,
-- puts the clip at `/opt/fireplace/fireplace.mp4`,
+- creates an unprivileged `videoloop` user,
+- puts the clip at `/opt/videoloop/loop.mp4`, the host at `/opt/videoloop/VideoLoopHost` and its settings at `/opt/videoloop/appsettings.json` (an existing settings file is kept),
 - makes HDMI the default sound output (`/etc/asound.conf`),
-- installs and starts `fireplace-video.service`, which runs on every boot, restarts if it ever crashes, and turns off the login prompt on the screen.
+- installs and starts `videoloop.service`, which runs the host on every boot and turns off the login prompt on the screen.
 
 The video should start within a few seconds. After a reboot it comes back by itself. A normal Pi OS Lite boot takes roughly 15 to 25 seconds before the video appears.
 
-To replace the clip later: copy the new file to `/opt/fireplace/fireplace.mp4` and run `sudo systemctl restart fireplace-video`.
+To replace the clip later: copy the new file to `/opt/videoloop/loop.mp4` and run `sudo systemctl restart videoloop`. To update the host, run the publish step and the installer again.
 
 ## 5. Settings
 
+Settings are in `/opt/videoloop/appsettings.json`, in the `Player` section. After editing, run `sudo systemctl restart videoloop`.
+
 | What | How |
 | --- | --- |
-| Volume | The TV's volume is the easiest. In software: edit `--volume=100` in `/etc/systemd/system/fireplace-video.service` (0 to 100), then `sudo systemctl daemon-reload && sudo systemctl restart fireplace-video`. |
-| Other HDMI port | Change `vc4hdmi0` to `vc4hdmi1` in both `/etc/asound.conf` and the service file. |
-| Stop it, to get a console | `sudo systemctl stop fireplace-video` over SSH. |
-| Turn it off for good | `sudo systemctl disable --now fireplace-video` |
+| Volume | The TV's volume is the easiest. In software: `Volume` (0 to 100). |
+| Other HDMI port | Change `vc4hdmi0` to `vc4hdmi1` in `AudioDevice` and in `/etc/asound.conf`. |
+| Another clip | `VideoPath`. |
+| Restart behaviour | `HealthCheckSeconds`, `MaxMissedChecks`, `RestartDelaySeconds`, `MaxRestartDelaySeconds` and the others are explained in `src/VideoLoop.Host/PlayerOptions.cs`. |
+| Stop it, to get a console | `sudo systemctl stop videoloop` over SSH. |
+| Turn it off for good | `sudo systemctl disable --now videoloop` |
 
 ### Optional: a cleaner boot (hide the Pi's boot messages)
 
@@ -99,9 +111,10 @@ and add `disable_splash=1` as a line in `/boot/firmware/config.txt`.
 
 This setup was assembled to the documentation but **has not been run on real Pi hardware yet**, so please treat the first boot as a test.
 
-- **Black screen:** `journalctl -u fireplace-video -b` shows mpv's messages. Make sure `/boot/firmware/config.txt` has `dtoverlay=vc4-kms-v3d` (the default) and not `vc4-fkms-v3d`.
-- **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run it by hand over SSH after `sudo systemctl stop fireplace-video`: `sudo -u fireplace mpv --vo=drm --fullscreen --loop-file=inf /opt/fireplace/fireplace.mp4`. If it only stutters, prepare a lighter clip with `--size 1280x720`.
-- **No sound:** `aplay -l` should list `vc4hdmi0` and `vc4hdmi1`. Test with `speaker-test -c2 -D default`. Check the TV input and that the clip has an audio track: `ffprobe fireplace.mp4`.
-- **Permission denied on /dev/dri:** `id fireplace` should list `video` and `render`.
+- **Black screen:** `journalctl -u videoloop -b` shows the host's messages (it logs every start, restart and the reason) and mpv's. Make sure `/boot/firmware/config.txt` has `dtoverlay=vc4-kms-v3d` (the default) and not `vc4-fkms-v3d`.
+- **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run mpv by hand over SSH after `sudo systemctl stop videoloop`: `sudo -u fireplace mpv --vo=drm --fullscreen --loop-file=inf /opt/videoloop/loop.mp4`. You can set `HardwareDecoding` to `no` in `appsettings.json` to compare. If it only stutters, prepare a lighter clip with `--size 1280x720`.
+- **No sound:** `aplay -l` should list `vc4hdmi0` and `vc4hdmi1`. Test with `speaker-test -c2 -D default`. Check the TV input and that the clip has an audio track: `ffprobe loop.mp4`.
+- **Keeps restarting:** the log line "Player stopped after ..." gives the reason (mpv exited with a code, or did not answer or advance). A "video file not found" message means `VideoPath` is wrong.
+- **Permission denied on /dev/dri:** `id videoloop` should list `video` and `render`.
 - **A visible jump at the loop point:** raise `--fade` (for example 3 or 4) when preparing, or use a longer source clip.
 - **Prepare step fails:** it prints ffmpeg's message. Missing `ffprobe` or `ffmpeg` is the usual cause (see section 1).

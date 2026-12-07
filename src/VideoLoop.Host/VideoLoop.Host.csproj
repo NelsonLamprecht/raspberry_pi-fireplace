@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk.Worker">
+
+  <!-- The program that runs on the Pi at boot. It starts mpv full screen on a loop, watches it through mpv's
+       control socket, and restarts it if it exits or stops responding. -->
+  <PropertyGroup>
+    <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
+    <TargetFramework>$(VideoLoopTfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>VideoLoopHost</AssemblyName>
+    <RootNamespace>VideoLoop.Host</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- Small memory footprint and quick start: this is an appliance, not a server. -->
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+  </PropertyGroup>
+
+  <!-- Same version family as the .NET it targets. (The 10.x packages are only used when building with the .NET 10 SDK.) -->
+  <PropertyGroup>
+    <HostingVersion Condition="'$(VideoLoopTfm)' == 'net11.0'">11.0.0</HostingVersion>
+    <HostingVersion Condition="'$(HostingVersion)' == ''">10.0.15</HostingVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="$(HostingVersion)" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="$(HostingVersion)" />
+  </ItemGroup>
+
+  <!-- `dotnet publish -r linux-arm64` gives one self-contained file: the Pi needs no .NET installed. -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+</Project>

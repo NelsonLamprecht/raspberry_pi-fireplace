@@ -1,4 +1,4 @@
-namespace Fireplace.Video;
+namespace VideoLoop.Prep;
 
 /// <summary>Synthesises crackling fire sound that repeats without a click.</summary>
 internal static class LoopingAudio
