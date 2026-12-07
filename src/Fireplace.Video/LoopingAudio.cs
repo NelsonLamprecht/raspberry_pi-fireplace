@@ -12,8 +12,8 @@ internal static class LoopingAudio
     /// </summary>
     public static void Write(string path, double seconds, double fadeSeconds, float volume)
     {
-        var audio = new Fireplace.FireAudio { Volume = volume };
-        int rate = Fireplace.FireAudio.SampleRate;
+        var audio = new FireAudio { Volume = volume };
+        int rate = FireAudio.SampleRate;
         int total = (int)Math.Round(seconds * rate);
         int fade = (int)Math.Round(fadeSeconds * rate);
 

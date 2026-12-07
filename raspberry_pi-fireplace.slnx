@@ -1,8 +1,6 @@
 <Solution>
   <Folder Name="/docs/">
     <File Path="docs/VIDEO.md" />
-    <File Path="docs/SETUP.md" />
-    <File Path="docs/preview.png" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="README.md" />
@@ -12,12 +10,8 @@
   </Folder>
   <Folder Name="/deploy/">
     <File Path="deploy/asound.conf" />
-    <File Path="deploy/fireplace.service" />
     <File Path="deploy/fireplace-video.service" />
     <File Path="deploy/install-video.sh" />
-    <File Path="deploy/install.sh" />
-    <File Path="scripts/publish.sh" />
   </Folder>
-  <Project Path="src/Fireplace/Fireplace.csproj" />
   <Project Path="src/Fireplace.Video/Fireplace.Video.csproj" />
 </Solution>

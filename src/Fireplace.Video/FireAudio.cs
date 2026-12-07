@@ -1,9 +1,9 @@
-namespace Fireplace;
+namespace Fireplace.Video;
 
 /// <summary>
-/// Procedural fire soundscape, synthesised live (no audio files, nothing to license):
+/// Crackling fire sound, synthesised in code (no audio files, nothing to license):
 /// a soft low roar, a bed of tiny crackles, and occasional loud pops with a short
-/// resonant "wood" tone. Pops are reported so the visuals can throw sparks in sync.
+/// resonant "wood" tone.
 ///
 /// Signal flow per output sample:
 ///   roar (filtered noise x slow swell)  +  sum of active "voices" (each a decaying burst of
@@ -16,7 +16,7 @@ internal sealed class FireAudio
 {
     /// <summary>
     /// Output sample rate in Hz. 44100 is the CD rate; every HDMI sink accepts it (or 48000), and
-    /// SDL resamples if the hardware wants something else.
+    /// the player resamples if the hardware wants something else.
     /// </summary>
     public const int SampleRate = 44100;
 
@@ -68,8 +68,6 @@ internal sealed class FireAudio
 
     /// <summary>Master volume 0..1 applied after the soft clipper.</summary>
     public float Volume { get; set; } = 0.8f;
-    /// <summary>Raised on each loud pop with its strength (0.4..1.0). Note: raised on the thread that calls Generate.</summary>
-    public event Action<float>? Popped;
 
     public FireAudio()
     {
@@ -164,7 +162,6 @@ internal sealed class FireAudio
                       120f + 380f * (float)_rng.NextDouble(), 0.5f * strength);
                 // Sharp initial snap on top of the body: 2.5 ms, bright.
                 Spawn(0.5f * strength, 2.5f, 0.7f, 0.9f);
-                Popped?.Invoke(strength);          // lets the renderer throw sparks at the same moment
                 _nextPop = t + 1.2 + Exp(4.5);     // at least 1.2 s apart, on average 5.7 s
             }
 

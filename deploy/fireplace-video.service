@@ -1,10 +1,9 @@
 # Plays /opt/fireplace/fireplace.mp4 in a loop, full screen on the HDMI output, with sound, from boot.
 # mpv draws straight to the screen through DRM/KMS, so no desktop is needed.
-# Use this OR fireplace.service (the generated fire), not both; install-video.sh switches them for you.
 [Unit]
 Description=Fireplace video loop (mpv on DRM/KMS)
 After=systemd-user-sessions.service sound.target
-Conflicts=getty@tty1.service fireplace.service
+Conflicts=getty@tty1.service
 After=getty@tty1.service
 
 [Service]

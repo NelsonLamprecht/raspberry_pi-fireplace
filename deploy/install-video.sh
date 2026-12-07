@@ -18,9 +18,8 @@ install -m 0644 "$VIDEO" /opt/fireplace/fireplace.mp4
 install -m 0644 "$HERE/asound.conf" /etc/asound.conf
 install -m 0644 "$HERE/fireplace-video.service" /etc/systemd/system/fireplace-video.service
 
-# The video player owns the screen on tty1; switch off the login prompt and the generated-fire service.
+# The video player owns the screen on tty1, so switch off the login prompt there.
 systemctl disable --now getty@tty1.service 2>/dev/null || true
-systemctl disable --now fireplace.service 2>/dev/null || true
 systemctl daemon-reload
 systemctl enable fireplace-video.service
 systemctl restart fireplace-video.service

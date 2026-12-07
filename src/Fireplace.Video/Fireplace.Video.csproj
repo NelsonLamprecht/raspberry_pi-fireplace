@@ -13,9 +13,4 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
-  <!-- The synthesised crackle comes from the same code the live app uses. -->
-  <ItemGroup>
-    <Compile Include="../Fireplace/FireAudio.cs" Link="Shared/FireAudio.cs" />
-  </ItemGroup>
-
 </Project>

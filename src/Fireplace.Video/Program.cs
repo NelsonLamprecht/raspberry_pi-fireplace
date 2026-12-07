@@ -14,7 +14,7 @@ namespace Fireplace.Video;
 ///   3. The picture is scaled and cropped to 1920x1080 and encoded as H.264 High profile level 4.1, which the
 ///      Pi 4 can play (hardware-decoded when the player manages it, otherwise by its four CPU cores).
 ///   4. Sound: the clip's own sound is looped the same way, or, if it is silent (or you ask for it), crackling
-///      sound is synthesised with the same code as the live app and looped without a click.
+///      sound is synthesised and looped without a click.
 /// </summary>
 internal static class Program
 {
