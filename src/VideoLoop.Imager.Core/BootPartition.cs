@@ -1,0 +1,183 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace VideoLoop.Imager;
+
+/// <summary>
+/// After the image is written, the card's small FAT32 boot partition is mounted (it is the only one Windows
+/// and macOS can write; the main partition is ext4). Everything the first boot needs goes there: the
+/// cloud-init files at the top, and the player files in a "videoloop" folder that firstboot.sh installs
+/// from and then cleans up.
+/// </summary>
+public static class BootPartition
+{
+    /// <summary>Text files the Pi reads must have Linux line endings, or bash and systemd choke on the "\r".</summary>
+    private static readonly string[] TextExtensions = [".sh", ".service", ".conf", ".json", ".txt"];
+
+    /// <summary>True when the folder is a Raspberry Pi boot partition: cmdline.txt and config.txt are on every one.</summary>
+    public static bool Looks(string folder)
+    {
+        return File.Exists(Path.Combine(folder, "cmdline.txt")) && File.Exists(Path.Combine(folder, "config.txt"));
+    }
+
+    /// <summary>Copies the player files, writes the cloud-init files and applies the boot options.</summary>
+    public static void Prepare(string root, ImagerSettings s, CardAnswers answers, Payload payload)
+    {
+        var folder = Path.Combine(root, CloudInit.PayloadFolder);
+        Directory.CreateDirectory(folder);
+
+        // Check the space first: running out half way leaves a card that boots into a broken install.
+        var needed = payload.TotalBytes();
+        var free = new DriveInfo(root).AvailableFreeSpace;
+        if (needed > free)
+        {
+            throw new IOException(
+                $"The boot partition has {free / 1e6:0} MB free but the player files need {needed / 1e6:0} MB.");
+        }
+
+        foreach (var (source, name) in payload.Files)
+        {
+            CopyFile(source, Path.Combine(folder, name));
+        }
+
+        if (payload.DebFolder is not null)
+        {
+            var debs = Path.Combine(folder, "debs");
+            Directory.CreateDirectory(debs);
+            foreach (var deb in Directory.EnumerateFiles(payload.DebFolder, "*.deb"))
+            {
+                File.Copy(deb, Path.Combine(debs, Path.GetFileName(deb)), overwrite: true);
+            }
+        }
+
+        WriteText(Path.Combine(folder, "appsettings.json"), AppSettings(payload.HostAppSettings, s));
+        WriteText(Path.Combine(folder, "asound.conf"), AsoundConf(s));
+
+        WriteText(Path.Combine(root, "user-data"), CloudInit.UserData(s, answers));
+        WriteText(Path.Combine(root, "meta-data"), CloudInit.MetaData(answers));
+        var network = CloudInit.NetworkConfig(s, answers);
+        if (network is not null)
+        {
+            WriteText(Path.Combine(root, "network-config"), network);
+        }
+
+        ApplyBootOptions(root, s);
+    }
+
+    /// <summary>
+    /// The host's own appsettings.json from the publish folder, with the player settings from imager.json
+    /// laid over it, so every other setting keeps its tested default.
+    /// </summary>
+    private static string AppSettings(string hostAppSettings, ImagerSettings s)
+    {
+        var json = JsonNode.Parse(File.ReadAllText(hostAppSettings), documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip })!.AsObject();
+        var player = json["Player"] as JsonObject ?? new JsonObject();
+        json["Player"] = player;
+        player["AudioDevice"] = $"alsa/hdmi:CARD=vc4hdmi{s.HdmiPort},DEV=0";
+
+        // mpv's volume runs 0-100 (higher boosts and distorts), so keep it inside that.
+        player["Volume"] = Math.Clamp(s.Volume, 0, 100);
+        if (!s.Audio)
+        {
+            // --aid=no tells mpv to ignore the clip's sound track entirely.
+            player["ExtraArguments"] = new JsonArray("--aid=no");
+        }
+
+        return json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
+    }
+
+    /// <summary>Same as deploy/asound.conf, pointing at the chosen HDMI socket.</summary>
+    private static string AsoundConf(ImagerSettings s)
+    {
+        return $$"""
+            # Written by the Video Loop imager: all ALSA sound goes to HDMI {{s.HdmiPort}}.
+            pcm.!default {
+                type plug
+                slave.pcm "hdmi:CARD=vc4hdmi{{s.HdmiPort}},DEV=0"
+            }
+            ctl.!default {
+                type hw
+                card vc4hdmi{{s.HdmiPort}}
+            }
+
+            """;
+    }
+
+    /// <summary>
+    /// config.txt is the Pi firmware's settings file; cmdline.txt is the Linux kernel's command line and
+    /// must stay a single line.
+    /// </summary>
+    private static void ApplyBootOptions(string root, ImagerSettings s)
+    {
+        var config = new StringBuilder();
+        if (s.QuietBoot)
+        {
+            // No rainbow square from the firmware at power-on.
+            config.AppendLine("disable_splash=1");
+        }
+
+        if (s.DisableBluetooth)
+        {
+            config.AppendLine("dtoverlay=disable-bt");
+        }
+
+        if (config.Length > 0)
+        {
+            // Settings under [all] apply to every Pi model, whatever section the file ended in.
+            var path = Path.Combine(root, "config.txt");
+            var existing = File.ReadAllText(path).ReplaceLineEndings("\n").TrimEnd('\n');
+            WriteText(path, existing + "\n\n# Added by the Video Loop imager\n[all]\n" + config.ToString().ReplaceLineEndings("\n"));
+        }
+
+        if (s.QuietBoot)
+        {
+            // quiet + loglevel=3: only errors on screen. logo.nologo: no raspberries. vt.global_cursor_default=0:
+            // no blinking cursor before mpv takes the screen. consoleblank=0: never blank the screen.
+            var path = Path.Combine(root, "cmdline.txt");
+            var line = File.ReadAllText(path).Trim();
+            foreach (var option in new[] { "quiet", "loglevel=3", "logo.nologo", "vt.global_cursor_default=0", "consoleblank=0" })
+            {
+                if (!line.Split(' ').Contains(option))
+                {
+                    line += " " + option;
+                }
+            }
+
+            WriteText(path, line + "\n");
+        }
+    }
+
+    private static void CopyFile(string source, string target)
+    {
+        if (TextExtensions.Contains(Path.GetExtension(source), StringComparer.OrdinalIgnoreCase))
+        {
+            WriteText(target, File.ReadAllText(source));
+        }
+        else
+        {
+            File.Copy(source, target, overwrite: true);
+        }
+    }
+
+    /// <summary>Writes UTF-8 without a byte-order mark and with Linux (LF) line endings.</summary>
+    private static void WriteText(string path, string text)
+    {
+        File.WriteAllText(path, text.ReplaceLineEndings("\n"), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+}
+
+/// <summary>The files that go into the "videoloop" folder on the boot partition.</summary>
+/// <param name="Files">Source file and the name it gets on the card: host program, video, scripts, service file.</param>
+/// <param name="HostAppSettings">The published appsettings.json the card's copy is based on.</param>
+/// <param name="DebFolder">Folder of .deb files for the offline install, or null to use apt on first boot.</param>
+public sealed record Payload(IReadOnlyList<(string Source, string Name)> Files, string HostAppSettings, string? DebFolder)
+{
+    public long TotalBytes()
+    {
+        var debs = DebFolder is null ? 0 : Directory.EnumerateFiles(DebFolder, "*.deb").Sum(f => new FileInfo(f).Length);
+
+        // 1 MB on top for the small generated files and FAT32's per-file overhead.
+        return Files.Sum(f => new FileInfo(f.Source).Length) + debs + 1_000_000;
+    }
+}

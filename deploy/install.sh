@@ -11,8 +11,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -f "$VIDEO" ] || { echo "Video not found: $VIDEO"; exit 1; }
 [ -f "$HOST" ] || { echo "Host program not found: $HOST (build it with deploy/publish.sh or publish.ps1)"; exit 1; }
 
-apt-get update
-apt-get install -y --no-install-recommends mpv alsa-utils
+# Skip apt when the player is already installed (for example from the packages the imager bundles for an
+# offline first boot), so this also works with no network.
+if ! command -v mpv >/dev/null || ! command -v aplay >/dev/null; then
+  apt-get update
+  apt-get install -y --no-install-recommends mpv alsa-utils
+fi
 
 id videoloop >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin videoloop
 usermod -aG video,render,audio,input,tty videoloop

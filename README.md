@@ -16,14 +16,21 @@ ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./in
 
 Step by step, with settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md)**.
 
+Or skip the manual install: the **imager** writes Raspberry Pi OS straight to an SD card with the player, your video, Wi-Fi and SSH already set up, and mpv bundled so the first boot needs no network. It runs on Windows, macOS and Linux, with a window or on the command line: **[docs/IMAGER.md](docs/IMAGER.md)**.
+
 ## What is in the repository
 
 | Path | What it is |
 | --- | --- |
 | `src/VideoLoop.Prep` | The C# tool that prepares a clip: seamless loop, 1080p H.264, sound |
 | `src/VideoLoop.Host` | The .NET service that runs on the Pi: starts mpv full screen on a loop, watches it, restarts it |
+| `src/VideoLoop.Imager.Gui` | The imager with a window (Avalonia: Windows, macOS, Linux) |
+| `src/VideoLoop.Imager` | The same imager on the command line (`videoloop-imager`) |
+| `src/VideoLoop.Imager.Core` | What both imagers share: OS download, package bundling, disk writing, first-boot files |
+| `tests/VideoLoop.Imager.Tests` | Tests for the imager parts that need no SD card |
 | `deploy/` | The systemd service, HDMI sound setting, installer and publish scripts for the Pi |
 | `docs/VIDEO.md` | The setup guide |
+| `docs/IMAGER.md` | The imager guide |
 
 ## Status
 

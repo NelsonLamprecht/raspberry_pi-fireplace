@@ -430,3 +430,6 @@ FodyWeavers.xsd
 *.mov
 *.mkv
 *.wav
+
+# Imager settings: personal (Wi-Fi name and so on). The template is src/VideoLoop.Imager/imager.example.json
+imager.json

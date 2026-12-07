@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Checks for the parts of the imager that can be tested without an SD card: password and Wi-Fi key
+       hashing (against published test vectors), Debian version ordering, dependency resolution, the
+       generated cloud-init files and what gets written to the boot partition. Run: dotnet test -->
+  <PropertyGroup>
+    <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
+    <TargetFramework>$(VideoLoopTfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/VideoLoop.Imager.Core/VideoLoop.Imager.Core.csproj" />
+  </ItemGroup>
+
+</Project>
