@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Options;
 
-namespace Fireplace.Host;
+namespace VideoLoop.Host;
 
 /// <summary>
 /// Keeps mpv running. It starts mpv full screen on a loop, then every few seconds asks it (over its control

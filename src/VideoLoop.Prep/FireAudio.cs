@@ -1,4 +1,4 @@
-namespace Fireplace.Video;
+namespace VideoLoop.Prep;
 
 /// <summary>
 /// Crackling fire sound, synthesised in code (no audio files, nothing to license).

@@ -1,9 +1,9 @@
-# Runs the .NET fireplace host from boot. The host starts mpv full screen on the HDMI output, looping
-# /opt/fireplace/fireplace.mp4 with sound, watches it, and restarts it if it dies or freezes.
+# Runs the .NET video loop host from boot. The host starts mpv full screen on the HDMI output, looping
+# /opt/videoloop/loop.mp4 with sound, watches it, and restarts it if it dies or freezes.
 # mpv draws straight to the screen through DRM/KMS, so no desktop is needed.
-# All player settings (volume, HDMI port, restart timing) live in /opt/fireplace/appsettings.json.
+# All player settings (volume, HDMI port, restart timing) live in /opt/videoloop/appsettings.json.
 [Unit]
-Description=Fireplace video loop (.NET host driving mpv)
+Description=Video loop (.NET host driving mpv)
 After=systemd-user-sessions.service sound.target
 Conflicts=getty@tty1.service
 After=getty@tty1.service
@@ -11,13 +11,13 @@ After=getty@tty1.service
 [Service]
 # The host tells systemd when it is up (Type=notify), so "systemctl start" and boot ordering are accurate.
 Type=notify
-User=fireplace
-Group=fireplace
+User=videoloop
+Group=videoloop
 SupplementaryGroups=video render audio input tty
 
-# Creates /run/fireplace, owned by the fireplace user, for mpv's control socket (/run/fireplace/mpv.sock).
-RuntimeDirectory=fireplace
-WorkingDirectory=/opt/fireplace
+# Creates /run/videoloop, owned by the videoloop user, for mpv's control socket (/run/videoloop/mpv.sock).
+RuntimeDirectory=videoloop
+WorkingDirectory=/opt/videoloop
 
 # A logind session on tty1 is what lets an unprivileged program take over the screen.
 PAMName=login
@@ -29,7 +29,7 @@ StandardInput=tty
 StandardOutput=journal
 StandardError=journal
 
-ExecStart=/opt/fireplace/FireplaceHost
+ExecStart=/opt/videoloop/VideoLoopHost
 
 # The host already restarts mpv by itself. This only covers the host itself crashing.
 Restart=always

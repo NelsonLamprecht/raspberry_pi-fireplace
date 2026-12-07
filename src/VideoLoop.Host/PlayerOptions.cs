@@ -1,8 +1,8 @@
-namespace Fireplace.Host;
+namespace VideoLoop.Host;
 
 /// <summary>
 /// Settings for the player, read from the "Player" section of appsettings.json. Any of them can be changed
-/// without rebuilding: edit /opt/fireplace/appsettings.json, or set an environment variable in the service
+/// without rebuilding: edit /opt/videoloop/appsettings.json, or set an environment variable in the service
 /// file such as <c>Player__Volume=60</c> (two underscores stand for the colon in the setting name).
 /// </summary>
 internal sealed class PlayerOptions
@@ -10,7 +10,7 @@ internal sealed class PlayerOptions
     public const string SectionName = "Player";
 
     /// <summary>The video to loop.</summary>
-    public string VideoPath { get; set; } = "/opt/fireplace/fireplace.mp4";
+    public string VideoPath { get; set; } = "/opt/videoloop/loop.mp4";
 
     /// <summary>The mpv program. /usr/bin/mpv is where "apt install mpv" puts it.</summary>
     public string MpvPath { get; set; } = "/usr/bin/mpv";
@@ -47,10 +47,10 @@ internal sealed class PlayerOptions
     public string[] ExtraArguments { get; set; } = [];
 
     /// <summary>
-    /// Where mpv listens for commands. A systemd service with RuntimeDirectory=fireplace gets /run/fireplace,
+    /// Where mpv listens for commands. A systemd service with RuntimeDirectory=videoloop gets /run/videoloop,
     /// which is created fresh at start, owned by the service user, and removed at stop.
     /// </summary>
-    public string SocketPath { get; set; } = "/run/fireplace/mpv.sock";
+    public string SocketPath { get; set; } = "/run/videoloop/mpv.sock";
 
     // ---------------------------------------------------------------- watching mpv
 

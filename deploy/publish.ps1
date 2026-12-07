@@ -5,7 +5,7 @@ $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $out = 'artifacts/pi'
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
-dotnet publish src/Fireplace.Host -c Release -r linux-arm64 -o $out
+dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o $out
 if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
-Copy-Item deploy/install-video.sh, deploy/fireplace-video.service, deploy/asound.conf $out
-Write-Host "Ready: $out  (copy it, plus fireplace.mp4, to the Pi)"
+Copy-Item deploy/install.sh, deploy/videoloop.service, deploy/asound.conf $out
+Write-Host "Ready: $out  (copy it, plus loop.mp4, to the Pi)"

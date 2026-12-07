@@ -10,11 +10,11 @@
   </Folder>
   <Folder Name="/deploy/">
     <File Path="deploy/asound.conf" />
-    <File Path="deploy/fireplace-video.service" />
-    <File Path="deploy/install-video.sh" />
+    <File Path="deploy/videoloop.service" />
+    <File Path="deploy/install.sh" />
     <File Path="deploy/publish.sh" />
     <File Path="deploy/publish.ps1" />
   </Folder>
-  <Project Path="src/Fireplace.Host/Fireplace.Host.csproj" />
-  <Project Path="src/Fireplace.Video/Fireplace.Video.csproj" />
+  <Project Path="src/VideoLoop.Host/VideoLoop.Host.csproj" />
+  <Project Path="src/VideoLoop.Prep/VideoLoop.Prep.csproj" />
 </Solution>

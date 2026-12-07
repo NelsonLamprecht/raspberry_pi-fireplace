@@ -2,7 +2,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 
-namespace Fireplace.Host;
+namespace VideoLoop.Host;
 
 /// <summary>
 /// A tiny client for mpv's JSON control socket (mpv option --input-ipc-server). The conversation is plain text:
