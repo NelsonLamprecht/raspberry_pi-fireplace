@@ -31,6 +31,14 @@ internal static class Program
             return 2;
         }
 
+        if (o.SoundPreview != null)
+        {
+            // Audio only, in seconds: handy for tuning how the crackle sounds without waiting for a video encode.
+            LoopingAudio.Write(o.SoundPreview, o.PreviewSeconds, Math.Min(o.FadeSeconds, o.PreviewSeconds / 3), o.Volume);
+            Console.WriteLine($"Wrote {Path.GetFullPath(o.SoundPreview)} ({o.PreviewSeconds:F0} s, loops seamlessly)");
+            return 0;
+        }
+
         if (o.Help || o.Input == null)
         {
             Opt.PrintHelp();
@@ -62,7 +70,7 @@ internal static class Program
 
         int outFrames = n - f;                               // frames in the finished loop
         double outSeconds = outFrames / fps;
-        string audioMode = o.Audio == "auto" ? (probe.HasAudio ? "keep" : "synth") : o.Audio;
+        string audioMode = o.AudioFile != null ? "file" : (o.Audio == "auto" ? (probe.HasAudio ? "keep" : "synth") : o.Audio);
         if (audioMode == "keep" && !probe.HasAudio)
         {
             Console.Error.WriteLine("The clip has no sound, so --audio keep is not possible; using synthesised crackle instead.");
@@ -94,16 +102,25 @@ internal static class Program
 
             if (audioMode == "keep")
             {
-                // The clip's own sound, looped the same way. afade with curve "qsin" (quarter sine) on both parts
-                // gives an equal-power cross-fade: the two gains are sin and cos, so the loudness stays steady.
-                double tf = f / fps, tn = n / fps, tnf = (n - f) / fps;
-                filters.Add(
-                    $"[0:a]aresample=48000,asplit=3[x][y][z];" +
-                    $"[x]atrim=start={Num(tf)}:end={Num(tnf)},asetpts=PTS-STARTPTS[ahead];" +
-                    $"[y]atrim=start={Num(tnf)}:end={Num(tn)},asetpts=PTS-STARTPTS,afade=t=out:st=0:d={Num(tf)}:curve=qsin[atail];" +
-                    $"[z]atrim=start=0:end={Num(tf)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d={Num(tf)}:curve=qsin[apre];" +
-                    $"[atail][apre]amix=inputs=2:normalize=0:duration=longest[amixed];" +
-                    $"[ahead][amixed]concat=n=2:v=0:a=1[aout]");
+                // The clip's own sound, looped the same way (see AudioLoopFilter).
+                filters.Add(AudioLoopFilter("[0:a]", f / fps, (n - f) / fps, n / fps, "1"));
+                audioMap = "[aout]";
+            }
+            else if (audioMode == "file")
+            {
+                // A real recording supplied by the user. It must be long enough to cut the loop out of it:
+                // the finished loop length plus the cross-fade.
+                double need = outSeconds + (f / fps);
+                double have = Probe.AudioDuration(o, o.AudioFile!);
+                if (have < need)
+                {
+                    Console.Error.WriteLine($"The sound file is {have:F1} s long but {need:F1} s are needed (the loop length plus the cross-fade). Use a longer recording or a shorter clip.");
+                    return 1;
+                }
+
+                inputs.Add("-i");
+                inputs.Add(o.AudioFile!);
+                filters.Add(AudioLoopFilter("[1:a]", f / fps, outSeconds, need, Num(o.Volume)));
                 audioMap = "[aout]";
             }
             else if (audioMode == "synth")
@@ -165,6 +182,27 @@ internal static class Program
 
     private static string Num(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// ffmpeg filter pieces that turn a piece of sound into a seamless loop of <paramref name="tnf"/> seconds.
+    /// The input must be at least <paramref name="tn"/> seconds long. Three parts are cut from it:
+    ///   head = [tf, tnf)       played as it is
+    ///   tail = [tnf, tn)       fades OUT while
+    ///   pre  = [0, tf)         fades IN, over the same tf seconds
+    /// and the output is head followed by that mix. At the loop point the sound continues from where the
+    /// recording was just before its first second, so there is no click. afade with curve "qsin" (a quarter sine)
+    /// on both parts gives an equal-power cross-fade: the two gains are sin and cos, so the loudness stays steady.
+    /// </summary>
+    private static string AudioLoopFilter(string input, double tf, double tnf, double tn, string gain)
+    {
+        return
+            $"{input}aresample=48000,volume={gain},asplit=3[x][y][z];" +
+            $"[x]atrim=start={Num(tf)}:end={Num(tnf)},asetpts=PTS-STARTPTS[ahead];" +
+            $"[y]atrim=start={Num(tnf)}:end={Num(tn)},asetpts=PTS-STARTPTS,afade=t=out:st=0:d={Num(tf)}:curve=qsin[atail];" +
+            $"[z]atrim=start=0:end={Num(tf)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d={Num(tf)}:curve=qsin[apre];" +
+            "[atail][apre]amix=inputs=2:normalize=0:duration=longest[amixed];" +
+            "[ahead][amixed]concat=n=2:v=0:a=1[aout]";
+    }
+
     /// <summary>Run a program, wait for it and collect what it printed on stderr. Returns true if it exited with code 0.</summary>
     internal static bool Run(string exe, IEnumerable<string> args, out string stderr)
     {
@@ -197,6 +235,27 @@ internal sealed class Probe
     public string FpsText = "30";
     public int Width, Height;
     public bool HasAudio;
+
+    /// <summary>Length in seconds of any sound (or video) file, from ffprobe.</summary>
+    public static double AudioDuration(Opt o, string path)
+    {
+        var psi = new ProcessStartInfo(o.Ffprobe) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (string a in new[] { "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path })
+        {
+            psi.ArgumentList.Add(a);
+        }
+
+        using var p = Process.Start(psi)!;
+        var stderrTask = p.StandardError.ReadToEndAsync();
+        string text = p.StandardOutput.ReadToEnd().Trim();
+        p.WaitForExit();
+        if (p.ExitCode != 0 || !double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double seconds))
+        {
+            throw new InvalidOperationException($"ffprobe could not read the sound file '{path}':\n{stderrTask.Result}");
+        }
+
+        return seconds;
+    }
 
     public static Probe Read(Opt o)
     {
@@ -269,6 +328,8 @@ internal sealed class Opt
     public int Width = 1920, Height = 1080, Crf = 18;
     public double FadeSeconds = 2;
     public float Volume = 0.8f;
+    public string? SoundPreview, AudioFile;
+    public double PreviewSeconds = 20;
 
     public static void PrintHelp() => Console.WriteLine("""
         FireplaceVideo - turn a fireplace video into a seamless, Pi-friendly 1080p H.264 loop with crackling sound
@@ -278,7 +339,10 @@ internal sealed class Opt
           --fade N             seconds of cross-dissolve at the loop point (default 2)
           --audio MODE         auto (default): keep the clip's sound if it has any, otherwise synthesise crackle
                                keep: use the clip's own sound   synth: synthesised crackle   none: silent
-          --volume 0..1        level of the synthesised crackle (default 0.8)
+          --audio-file FILE    use a real fire recording (WAV, MP3, FLAC ...) instead; it must be at least as long as the loop
+                               plus the fade. Overrides --audio
+          --volume 0..1        level of the synthesised crackle, or of --audio-file (default 0.8)
+          --sound-preview F.wav  only write the synthesised crackle as a WAV file (20 s, or --preview-seconds N), to listen to it
           --size WxH           output size (default 1920x1080; the picture is scaled and cropped to fill it)
           --crf N              H.264 quality, lower = better and bigger (default 18)
           --maxrate RATE       peak bitrate (default 10M)
@@ -318,6 +382,15 @@ internal sealed class Opt
                         throw new ArgumentException("--audio must be auto, keep, synth or none.");
                     }
 
+                    break;
+                case "--audio-file":
+                    o.AudioFile = Next();
+                    break;
+                case "--sound-preview":
+                    o.SoundPreview = Next();
+                    break;
+                case "--preview-seconds":
+                    o.PreviewSeconds = double.Parse(Next(), inv);
                     break;
                 case "--volume":
                     o.Volume = Math.Clamp(float.Parse(Next(), inv), 0f, 1f);

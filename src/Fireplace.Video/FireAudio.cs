@@ -1,16 +1,22 @@
 namespace Fireplace.Video;
 
 /// <summary>
-/// Crackling fire sound, synthesised in code (no audio files, nothing to license):
-/// a soft low roar, a bed of tiny crackles, and occasional loud pops with a short
-/// resonant "wood" tone.
+/// Crackling fire sound, synthesised in code (no audio files, nothing to license).
+///
+/// What a real fire sounds like, and how each part is made here:
+///   * A warm, low ROAR (mostly 40 to 400 Hz) that swells and fades slowly. Made from low-pass filtered noise.
+///     There is deliberately almost no noise above 1 kHz: hiss is what makes synthesised fire sound fake.
+///   * Many tiny CLICKS (the "crackle"): short, sharp, tonal ticks between about 500 Hz and 3 kHz.
+///     Each is a quickly dying sine wave (a "damped sine"), plus a small amount of low-passed noise.
+///   * Occasional POPS: a low thump (70 to 200 Hz) with a short woody tone and a sharp snap on top.
+///     These are the loudest and most noticeable events.
+///   * Bursts of clicks that come in short runs, as pockets of sap or steam let go.
+///
+/// Event timing uses a Poisson process: the gap between events is exponentially distributed, which is how
+/// random independent events (a twig popping) behave. See Exp().
 ///
 /// Signal flow per output sample:
-///   roar (filtered noise x slow swell)  +  sum of active "voices" (each a decaying burst of
-///   band-limited noise, optionally with a sine tone)  ->  tanh soft clip  ->  volume  ->  L/R.
-///
-/// Event timing uses a Poisson process: the gap between events is exponentially distributed,
-/// which is how random independent events (a twig popping) really behave. See Exp().
+///   roar  +  sum of active voices  ->  tanh soft clip  ->  one-pole low-pass (rounds off any remaining edge)  ->  volume.
 /// </summary>
 internal sealed class FireAudio
 {
@@ -20,49 +26,72 @@ internal sealed class FireAudio
     /// </summary>
     public const int SampleRate = 44100;
 
-    /// <summary>Fixed seed so every boot sounds the same; change it for a different "fire".</summary>
+    /// <summary>Fixed seed so every run sounds the same; change it for a different "fire".</summary>
     private readonly Random _rng = new(99);
 
     // ---- roar state ----
-    // _brown: brown (red) noise integrator; _lp1/_lp2: one-pole low-pass filter memories.
-    private float _lp1, _lp2, _brown;
-    /// <summary>Phase (radians) of the slow oscillator that makes the roar swell and fade.</summary>
+    // _brown: brown (red) noise integrator (falls 6 dB per octave: a rumble).
+    // _low, _body, _flutter: one-pole low-pass filter memories (see Generate for their cutoffs).
+    private float _brown, _low, _body, _flutter;
+
+    /// <summary>Phase (radians) of the slow oscillators that make the roar swell and fade.</summary>
     private float _swellPhase;
 
+    /// <summary>Memories of the final gentle low-pass, one per channel.</summary>
+    private float _outL, _outR;
+
     /// <summary>
-    /// One short sound event (a crackle or a pop). It is white noise passed through a high-pass and a
-    /// low-pass (a crude band-pass), multiplied by an exponentially decaying amplitude envelope.
+    /// One short sound event (a click or a pop): up to two damped sine waves plus a little low-passed noise,
+    /// all fading with the same exponential envelope.
     /// </summary>
     private struct Voice
     {
-        /// <summary>Current amplitude; multiplied by Decay every sample, so it falls exponentially.</summary>
+        /// <summary>Current amplitude of the noise part; multiplied by Decay every sample, so it falls exponentially.</summary>
         public float Amp;
+
         /// <summary>Per-sample decay multiplier, just under 1.0 (see Spawn for how it is derived).</summary>
         public float Decay;
-        /// <summary>High-pass coefficient: bigger = lower cutoff (more bass kept).</summary>
-        public float Hp;
-        /// <summary>High-pass filter memory (tracks the low-frequency part so it can be subtracted).</summary>
-        public float HpState;
-        /// <summary>Low-pass coefficient: bigger = higher cutoff (brighter, sharper click).</summary>
-        public float Lp;
-        /// <summary>Low-pass filter memory.</summary>
-        public float LpState;
+
+        /// <summary>One-pole low-pass coefficient for the noise part: bigger = brighter. Kept small so the noise stays dull.</summary>
+        public float NoiseLp;
+
+        /// <summary>Low-pass filter memory for the noise part.</summary>
+        public float NoiseState;
+
         /// <summary>Stereo position 0 = left, 1 = right.</summary>
         public float Pan;
-        /// <summary>Frequency of the optional resonant tone in Hz (the "thock" of wood), 0 = none.</summary>
-        public float ToneFreq;
-        /// <summary>Phase of that tone in radians.</summary>
-        public float TonePhase;
-        /// <summary>Amplitude of the tone; decays at the same rate as Amp.</summary>
-        public float ToneAmp;
+
+        /// <summary>Frequency of the main tone in Hz.</summary>
+        public float Freq1;
+
+        /// <summary>Phase of the main tone in radians.</summary>
+        public float Phase1;
+
+        /// <summary>Current amplitude of the main tone.</summary>
+        public float Amp1;
+
+        /// <summary>Frequency, phase and amplitude of the second tone (0 amplitude = unused).</summary>
+        public float Freq2, Phase2, Amp2;
+
         public bool Active;
     }
 
-    /// <summary>Voice pool. 48 is more than enough: typical crackles last only a few ms, so only a handful overlap. If the pool is full a new event is simply dropped.</summary>
-    private readonly Voice[] _voices = new Voice[48];
+    /// <summary>Voice pool. 64 is plenty: clicks last a few milliseconds. If the pool is full a new event is simply dropped.</summary>
+    private readonly Voice[] _voices = new Voice[64];
+
+    /// <summary>A click that is scheduled to start a little in the future (used to spread a burst of clicks out over time).</summary>
+    private struct Scheduled
+    {
+        public double Time;
+        public float Amp, Freq;
+        public bool Used;
+    }
+
+    private readonly Scheduled[] _queue = new Scheduled[32];
 
     // Absolute times (seconds since start) of the next scheduled events.
-    private double _nextCrackle, _nextPop, _nextCluster;
+    private double _nextClick, _nextPop, _nextBurst;
+
     /// <summary>Total samples generated so far; time in seconds = _sample / SampleRate.</summary>
     private long _sample;
 
@@ -71,11 +100,11 @@ internal sealed class FireAudio
 
     public FireAudio()
     {
-        // Start offsets: a crackle almost immediately (0.05 s) so the fire is audibly alive at once,
-        // the first pop after 1.5 s and the first crackle burst after 3 s.
-        _nextCrackle = 0.05;
-        _nextPop = 1.5;
-        _nextCluster = 3;
+        // Start offsets: a click almost immediately (0.05 s) so the fire is audibly alive at once,
+        // the first pop after 1.2 s and the first burst of clicks after 2 s.
+        _nextClick = 0.05;
+        _nextPop = 1.2;
+        _nextBurst = 2.0;
     }
 
     /// <summary>
@@ -86,14 +115,20 @@ internal sealed class FireAudio
     /// </summary>
     private double Exp(double mean) => -mean * Math.Log(1.0 - _rng.NextDouble());
 
+    private float Rand() => (float)_rng.NextDouble();
+
     /// <summary>Start a new voice in the first free pool slot.</summary>
-    /// <param name="amp">Starting amplitude (1.0 would be full scale before mixing).</param>
-    /// <param name="decayMs">Time constant of the envelope in milliseconds: the time for amplitude to fall to 1/e (about 37%).</param>
-    /// <param name="hp">High-pass coefficient 0..1 (see Voice.Hp).</param>
-    /// <param name="lp">Low-pass coefficient 0..1 (see Voice.Lp).</param>
-    /// <param name="tone">Optional sine tone frequency in Hz.</param>
-    /// <param name="toneAmp">Optional sine tone amplitude.</param>
-    private void Spawn(float amp, float decayMs, float hp, float lp, float tone = 0, float toneAmp = 0)
+    /// <param name="decayMs">
+    /// Time constant of the envelope in milliseconds: the time for amplitude to fall to 1/e (about 37%).
+    /// For a damped sine this sets how long the click "rings".
+    /// </param>
+    /// <param name="amp1">Amplitude of the main tone.</param>
+    /// <param name="freq1">Frequency of the main tone in Hz.</param>
+    /// <param name="amp2">Amplitude of the second tone (0 = none).</param>
+    /// <param name="freq2">Frequency of the second tone in Hz.</param>
+    /// <param name="noiseAmp">Amplitude of the low-passed noise that adds "grain" to the click.</param>
+    /// <param name="noiseLp">Brightness of that noise (0.05 is dull, about 400 Hz; 0.25 is about 1.7 kHz).</param>
+    private void Spawn(float decayMs, float amp1, float freq1, float amp2 = 0, float freq2 = 0, float noiseAmp = 0, float noiseLp = 0.1f)
     {
         for (int i = 0; i < _voices.Length; i++)
         {
@@ -105,23 +140,58 @@ internal sealed class FireAudio
             _voices[i] = new Voice
             {
                 Active = true,
-                Amp = amp,
+                Amp = noiseAmp,
                 // An envelope A[n] = A0 * d^n has time constant tau = -1 / ln(d) samples.
                 // Solving for d with tau = decayMs * 0.001 * SampleRate gives d = exp(-1 / tau).
                 Decay = MathF.Exp(-1f / (decayMs * 0.001f * SampleRate)),
-                Hp = hp,
-                Lp = lp,
-                Pan = (float)_rng.NextDouble(),   // random left/right position per event
-                ToneFreq = tone,
-                ToneAmp = toneAmp,
+                NoiseLp = noiseLp,
+                Pan = Rand(),   // random left/right position per event
+                Freq1 = freq1,
+                Amp1 = amp1,
+                Freq2 = freq2,
+                Amp2 = amp2,
             };
             return;
         }
     }
 
+    /// <summary>One small click: a sine at 500 to 3000 Hz that dies in 1.5 to 6 ms, with a touch of dull noise.</summary>
+    private void Click(float amp, float freq)
+    {
+        float decayMs = 1.5f + (4.5f * Rand());
+        Spawn(decayMs, amp, freq, 0, 0, amp * 0.25f, 0.12f);
+    }
+
+    /// <summary>
+    /// A pop: a low thump, a woody mid tone, and a short bright snap. Louder (strength near 1) pops are deeper and longer.
+    /// </summary>
+    private void Pop(float strength)
+    {
+        // Thump: 70 to 200 Hz, rings for about 25 to 60 ms, with a woody tone at 250 to 650 Hz on top.
+        Spawn(25f + (35f * Rand()), 0.85f * strength, 70f + (130f * Rand()), 0.45f * strength, 250f + (400f * Rand()), 0.15f * strength, 0.06f);
+        // Snap: the sharp start of the pop, 1.2 to 2.8 kHz, gone in 2.5 ms.
+        Spawn(2.5f, 0.6f * strength, 1200f + (1600f * Rand()), 0, 0, 0.2f * strength, 0.2f);
+    }
+
+    /// <summary>Schedule a click to start <paramref name="delaySeconds"/> from the time <paramref name="now"/>.</summary>
+    private void ScheduleClick(double now, double delaySeconds, float amp, float freq)
+    {
+        for (int i = 0; i < _queue.Length; i++)
+        {
+            if (!_queue[i].Used)
+            {
+                _queue[i] = new Scheduled { Time = now + delaySeconds, Amp = amp, Freq = freq, Used = true };
+                return;
+            }
+        }
+    }
+
+    /// <summary>A random click frequency, biased towards the lower, warmer end: 500 Hz + 2500 Hz * U^1.6.</summary>
+    private float ClickFreq() => 500f + (2500f * MathF.Pow(Rand(), 1.6f));
+
     /// <summary>
     /// Fill an interleaved stereo float buffer (L, R, L, R, ...). stereo.Length is therefore twice the
-    /// number of sample frames. Runs on the main thread in small chunks, ahead of playback.
+    /// number of sample frames.
     /// </summary>
     public void Generate(Span<float> stereo)
     {
@@ -131,59 +201,73 @@ internal sealed class FireAudio
             _sample++;
 
             // ---- schedule events: when the clock passes an event's time, fire it and pick the next time ----
-            if (t >= _nextCrackle)
+            if (t >= _nextClick)
             {
-                // Sharp tiny ticks: most of the "crackle" texture.
-                // Amplitude: 0.10 + 0.28 * U^2. Squaring U skews towards small values, so most ticks are quiet
-                // and a few are loud (natural distribution). Range 0.10 .. 0.38.
-                // Decay: 1.2 .. 6.2 ms (very short = a click). High-pass 0.55..0.85 and low-pass 0.5..0.95
-                // keep the energy in the bright upper mid/treble range.
-                Spawn(0.10f + 0.28f * (float)Math.Pow(_rng.NextDouble(), 2), 1.2f + 5f * (float)_rng.NextDouble(),
-                      0.55f + 0.3f * (float)_rng.NextDouble(), 0.5f + 0.45f * (float)_rng.NextDouble());
-                _nextCrackle = t + Exp(0.045);   // mean 45 ms between ticks, i.e. ~22 ticks per second
+                // A single click. Amplitude 0.05 + 0.30 * U^2: squaring U skews towards quiet clicks with an occasional
+                // louder one, which is how real crackle sounds. Range 0.05 .. 0.35.
+                Click(0.05f + (0.30f * Rand() * Rand()), ClickFreq());
+                _nextClick = t + Exp(0.11);   // mean 110 ms between clicks, i.e. about 9 per second
             }
-            if (t >= _nextCluster)
+
+            if (t >= _nextBurst)
             {
-                // A burst of rapid crackles as a pocket of sap or a split goes off: 4..13 voices at once.
-                int k = 4 + _rng.Next(10);
+                // A short run of 3 to 8 clicks spread over 60 to 250 ms, as a pocket of sap or steam lets go.
+                int k = 3 + _rng.Next(6);
+                double span = 0.06 + (0.19 * _rng.NextDouble());
                 for (int j = 0; j < k; j++)
                 {
-                    Spawn(0.08f + 0.22f * (float)_rng.NextDouble(), 1f + 3f * (float)_rng.NextDouble(), 0.6f, 0.8f);
+                    ScheduleClick(t, span * _rng.NextDouble(), 0.08f + (0.20f * Rand()), ClickFreq());
                 }
 
-                _nextCluster = t + 1.5 + Exp(3.0);   // at least 1.5 s apart, on average 4.5 s
+                _nextBurst = t + 1.0 + Exp(2.5);   // at least 1 s apart, on average 3.5 s
             }
+
             if (t >= _nextPop)
             {
-                float strength = 0.4f + 0.6f * (float)_rng.NextDouble();   // 0.4 (soft) .. 1.0 (loud)
-                // Body of the pop: lower-pitched (hp 0.25 keeps bass), 14..39 ms long, plus a 120..500 Hz
-                // sine "thock" like a knot in wood bursting.
-                Spawn(0.55f * strength, 14f + 25f * (float)_rng.NextDouble(), 0.25f, 0.55f,
-                      120f + 380f * (float)_rng.NextDouble(), 0.5f * strength);
-                // Sharp initial snap on top of the body: 2.5 ms, bright.
-                Spawn(0.5f * strength, 2.5f, 0.7f, 0.9f);
-                _nextPop = t + 1.2 + Exp(4.5);     // at least 1.2 s apart, on average 5.7 s
+                Pop(0.45f + (0.55f * Rand()));   // strength 0.45 (soft) .. 1.0 (loud)
+                _nextPop = t + 0.9 + Exp(2.6);   // at least 0.9 s apart, on average 3.5 s
             }
 
-            // ---- low roar with slow swells ----
-            float white = (float)(_rng.NextDouble() * 2 - 1);      // white noise in [-1, 1)
+            // Start any scheduled clicks that are now due.
+            for (int i = 0; i < _queue.Length; i++)
+            {
+                if (_queue[i].Used && t >= _queue[i].Time)
+                {
+                    Click(_queue[i].Amp, _queue[i].Freq);
+                    _queue[i].Used = false;
+                }
+            }
+
+            // ---- warm roar ----
+            float white = (Rand() * 2f) - 1f;   // white noise in [-1, 1)
+
             // Brown noise: a leaky integrator of white noise. Each step adds 2% of the new sample and divides by
             // 1.02 (leak), so low frequencies accumulate and the spectrum falls ~6 dB per octave, like a rumble.
-            _brown = (_brown + 0.02f * white) / 1.02f;
-            // One-pole low-pass: y += a * (x - y). Cutoff fc = a * SampleRate / (2 pi).
-            // a = 0.12  -> ~840 Hz  (airy hiss);   a = 0.012 -> ~84 Hz (deep body of the flame).
-            _lp1 += 0.12f * (white - _lp1);
-            _lp2 += 0.012f * (white - _lp2);
-            // Swell: a 0.13 Hz sine (one cycle every ~7.7 s) multiplied by a second, slower, incommensurate
-            // sine (0.37 times that rate, offset by 1 rad) so the pattern never exactly repeats.
-            _swellPhase += 2f * MathF.PI * 0.13f / SampleRate;
-            // The product of two sines lies in -1..1; 0.75 + 0.25*product keeps loudness between 50% and 100%.
-            float swell = 0.75f + 0.25f * MathF.Sin(_swellPhase) * MathF.Sin(_swellPhase * 0.37f + 1f);
-            // Mix weights (2.2 brown, 0.10 hiss, 0.55 body) were tuned by ear; 0.55 is the overall roar level,
-            // kept low so crackles stay in front.
-            float roar = (_brown * 2.2f + _lp1 * 0.10f + _lp2 * 0.55f) * swell * 0.55f;
+            _brown = (_brown + (0.02f * white)) / 1.02f;
 
-            float l = roar, r = roar;   // the roar is centred (identical in both channels)
+            // One-pole low-pass: y += a * (x - y), with cutoff fc = a * SampleRate / (2 pi).
+            //   _low    a = 0.012 -> about 85 Hz   (the deep body of the flames)
+            //   _body   a = 0.045 -> about 315 Hz  (warmth)
+            //   _flutter a = 0.0009 -> about 6 Hz  (slow random wobble, used below to make the warmth flicker)
+            _low += 0.012f * (white - _low);
+            _body += 0.045f * (white - _body);
+            _flutter += 0.0009f * (white - _flutter);
+
+            // Swell: two slow sines (0.13 Hz and 0.37 times that rate, offset by 1 rad) multiplied together never
+            // quite repeat. Their product lies in -1..1; 0.75 + 0.25 * product keeps the roar between 50% and 100%.
+            _swellPhase += 2f * MathF.PI * 0.13f / SampleRate;
+            float swell = 0.75f + (0.25f * MathF.Sin(_swellPhase) * MathF.Sin((_swellPhase * 0.37f) + 1f));
+
+            // The flutter filter output is small (its variance falls as its cutoff drops), so scale it up (x 30) and
+            // keep it between 0 and 1: the "body" band then breathes in and out a few times a second.
+            float breathe = Math.Clamp(0.5f + (30f * _flutter), 0f, 1f);
+
+            // Mix weights were tuned by ear: mostly deep rumble, some body, no hiss. The overall level (0.33)
+            // keeps the roar well below the clicks and pops so they stay the main feature (the quiet floor between pops is about 20 dB below a loud pop).
+            float roar = ((_brown * 1.4f) + (_low * 0.7f) + (_body * 0.9f * breathe)) * swell * 0.33f;
+
+            float l = roar;
+            float r = roar;   // the roar is centred (identical in both channels)
 
             // ---- add every active voice ----
             for (int i = 0; i < _voices.Length; i++)
@@ -194,37 +278,51 @@ internal sealed class FireAudio
                     continue;
                 }
 
-                float w = (float)(_rng.NextDouble() * 2 - 1);
-                // High-pass = signal minus its own low-pass. HpState follows w with rate (1 - Hp), so a
-                // larger Hp means a slower follower, i.e. a lower cutoff.
-                v.HpState += (1 - v.Hp) * (w - v.HpState);
-                float hp = w - v.HpState;
-                // Low-pass (one-pole, same formula as above) trims the hiss; larger Lp = brighter.
-                v.LpState += v.Lp * (hp - v.LpState);
-                float s = v.LpState * 2.2f;   // 2.2 = make-up gain: the two filters remove a lot of level
-                if (v.ToneAmp > 0)
+                float s = 0f;
+
+                // Damped sine waves: phase advances by 2*pi*f/SampleRate radians per sample, amplitude decays.
+                v.Phase1 += 2f * MathF.PI * v.Freq1 / SampleRate;
+                s += MathF.Sin(v.Phase1) * v.Amp1;
+                if (v.Amp2 > 0.0005f)
                 {
-                    // Sine oscillator: phase advances by 2*pi*f/SampleRate radians per sample.
-                    v.TonePhase += 2f * MathF.PI * v.ToneFreq / SampleRate;
-                    s += MathF.Sin(v.TonePhase) * v.ToneAmp;
+                    v.Phase2 += 2f * MathF.PI * v.Freq2 / SampleRate;
+                    s += MathF.Sin(v.Phase2) * v.Amp2;
                 }
-                s *= v.Amp;
-                v.Amp *= v.Decay;       // exponential envelope
-                v.ToneAmp *= v.Decay;
-                if (v.Amp < 0.0005f)
+
+                // Dull noise for grain: white noise through a one-pole low-pass.
+                if (v.Amp > 0.0005f)
                 {
-                    v.Active = false;   // below ~ -66 dBFS it is inaudible: free the slot
+                    float w = (Rand() * 2f) - 1f;
+                    v.NoiseState += v.NoiseLp * (w - v.NoiseState);
+                    s += v.NoiseState * v.Amp * 2.5f;   // 2.5 = make-up gain: the low-pass removes most of the noise energy
                 }
-                // Pan with a floor so neither side ever goes silent: left gain falls 1 -> 0.3 and right
-                // gain rises 0.3 -> 1 as Pan goes 0 -> 1.
-                l += s * (1 - v.Pan * 0.7f);
-                r += s * (0.3f + v.Pan * 0.7f);
+
+                v.Amp1 *= v.Decay;   // exponential envelope
+                v.Amp2 *= v.Decay;
+                v.Amp *= v.Decay;
+                if (v.Amp1 < 0.0005f && v.Amp2 < 0.0005f && v.Amp < 0.0005f)
+                {
+                    v.Active = false;   // below about -66 dBFS it is inaudible: free the slot
+                }
+
+                // Pan with a floor so neither side ever goes silent: left gain falls 1 -> 0.3 and right gain
+                // rises 0.3 -> 1 as Pan goes 0 -> 1.
+                l += s * (1 - (v.Pan * 0.7f));
+                r += s * (0.3f + (v.Pan * 0.7f));
             }
 
             // Soft clip with tanh: roughly linear for small values, smoothly saturating towards +-1 for large
-            // ones, so a loud pop never hard-clips (harsh) the HDMI output. 0.9 pre-gain sets the knee.
-            stereo[2 * n] = MathF.Tanh(l * 0.9f) * Volume;
-            stereo[2 * n + 1] = MathF.Tanh(r * 0.9f) * Volume;
+            // ones, so a loud pop never hard-clips (harsh) the output. 1.0 keeps the quiet detail unchanged.
+            l = MathF.Tanh(l);
+            r = MathF.Tanh(r);
+
+            // Final gentle low-pass at about 5 kHz (a = 1 - exp(-2 pi 5000 / 44100) = 0.51): the last safeguard
+            // against any bright edge. Real fire has very little energy up there.
+            _outL += 0.51f * (l - _outL);
+            _outR += 0.51f * (r - _outR);
+
+            stereo[2 * n] = _outL * Volume;
+            stereo[2 * n + 1] = _outR * Volume;
         }
     }
 }
