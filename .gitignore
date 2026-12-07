@@ -424,5 +424,9 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
-out/
-src/Fireplace/SDL2.dll
+
+# Video clips are large and not ours to publish (see docs/VIDEO.md)
+*.mp4
+*.mov
+*.mkv
+*.wav

@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Turns any fireplace video (for example a free clip from Pexels) into a seamlessly looping,
+       Pi-friendly 1080p H.264 MP4 with crackling sound. Needs ffmpeg and ffprobe on the PC. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <FireplaceTfm Condition="'$(FireplaceTfm)' == ''">net11.0</FireplaceTfm>
+    <TargetFramework>$(FireplaceTfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>FireplaceVideo</AssemblyName>
+    <RootNamespace>Fireplace.Video</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+</Project>

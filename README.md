@@ -1,39 +1,28 @@
 # raspberry_pi-fireplace
 
-A full-screen, animated wood fireplace with crackling audio for the Raspberry Pi 4B, written in C# on .NET 11.
+Turn a Raspberry Pi 4B into a fireplace: on boot it plays a fireplace video full screen on a loop on the HDMI output, with crackling sound, and nothing else.
 
-![preview](docs/preview.png)
-
-- **Everything is procedural.** The bricks, logs, flames, sparks and embers are drawn by code, and the roar, crackles and pops are synthesised live. There are no image or audio files, so nothing needs licensing.
-- **No desktop needed.** SDL2 draws straight to the HDMI output through DRM/KMS and plays sound through ALSA.
-- **Self-contained.** `dotnet publish` produces one `linux-arm64` binary, so the Pi needs no .NET install.
-- **Pops and sparks are in sync.** When a loud pop plays, a burst of sparks flies up.
-
-Start with [docs/SETUP.md](docs/SETUP.md) for the OS choice, flashing, install and troubleshooting.
-
-## Quick start
-
-On any computer with the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0):
+Use any fireplace clip, for example a free one from [Pexels](https://www.pexels.com/video/burning-logs-in-a-fireplace-13270910/). A small C# tool prepares it for the Pi: it blends the end into the start so the loop has no visible jump, converts it to 1080p H.264, and adds crackling sound if the clip is silent. The Pi then plays it with `mpv` straight to the screen from boot, with no desktop.
 
 ```bash
-./scripts/publish.sh            # builds out/linux-arm64
-scp -r out/linux-arm64 pi@fireplace.local:~/fireplace
-ssh pi@fireplace.local 'cd fireplace && sudo ./install.sh ./Fireplace'
+# 1. on your PC (needs the .NET SDK and ffmpeg)
+dotnet run --project src/Fireplace.Video -c Release -- --input pexels-fireplace.mp4 --out fireplace.mp4
+
+# 2. copy to the Pi and install
+scp fireplace.mp4 deploy/install-video.sh deploy/fireplace-video.service deploy/asound.conf <user>@<host>.local:~/
+ssh <user>@<host>.local 'chmod +x install-video.sh && sudo ./install-video.sh ./fireplace.mp4'
 ```
 
-To try it on a desktop (needs `libsdl2`): `dotnet run --project src/Fireplace -- --windowed`
+Step by step, with settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md)**.
 
-## Options
+## What is in the repository
 
-`--windowed`, `--size WxH`, `--render WxH` (default 480x270; 640x360 looks sharper), `--volume 0..1` (or `FIREPLACE_VOLUME`), `--no-audio`, `--fps`, `--audio-device`, `--video-driver`, `--audio-driver`. Esc or Q quits.
+| Path | What it is |
+| --- | --- |
+| `src/Fireplace.Video` | The C# tool that prepares a clip: seamless loop, 1080p H.264, sound |
+| `deploy/` | The systemd service, HDMI sound setting and installer for the Pi |
+| `docs/VIDEO.md` | The setup guide |
 
-## Make a video and sound file
+## Status
 
-`src/Fireplace.Export` renders the same fire offline into a seamlessly looping MP4 with audio (needs ffmpeg). See section 10 of [docs/SETUP.md](docs/SETUP.md).
-
-```bash
-dotnet run --project src/Fireplace.Export -c Release -- --seconds 600 --out fireplace.mp4
-```
-
-For a photo-real look, `src/Fireplace.Blender` renders a simulated fire in Blender. See section 11 of [docs/SETUP.md](docs/SETUP.md). This part is experimental.
-
+The tool was built and tested on a PC with sample clips (the loop point and the sound level were checked). It has not been run on real Raspberry Pi hardware yet, so treat the first boot as a test; see the troubleshooting section of the guide.

@@ -1,10 +1,6 @@
 <Solution>
-  <Folder Name="/blender/">
-    <File Path="blender/fireplace_scene.py" />
-  </Folder>
   <Folder Name="/docs/">
-    <File Path="docs/SETUP.md" />
-    <File Path="docs/preview.png" />
+    <File Path="docs/VIDEO.md" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="README.md" />
@@ -14,12 +10,8 @@
   </Folder>
   <Folder Name="/deploy/">
     <File Path="deploy/asound.conf" />
-    <File Path="deploy/fireplace.service" />
     <File Path="deploy/fireplace-video.service" />
-    <File Path="deploy/install.sh" />
-    <File Path="scripts/publish.sh" />
+    <File Path="deploy/install-video.sh" />
   </Folder>
-  <Project Path="src/Fireplace/Fireplace.csproj" />
-  <Project Path="src/Fireplace.Export/Fireplace.Export.csproj" />
-  <Project Path="src/Fireplace.Blender/Fireplace.Blender.csproj" />
+  <Project Path="src/Fireplace.Video/Fireplace.Video.csproj" />
 </Solution>
