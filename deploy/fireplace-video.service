@@ -1,16 +1,23 @@
-# Plays /opt/fireplace/fireplace.mp4 in a loop, full screen on the HDMI output, with sound, from boot.
+# Runs the .NET fireplace host from boot. The host starts mpv full screen on the HDMI output, looping
+# /opt/fireplace/fireplace.mp4 with sound, watches it, and restarts it if it dies or freezes.
 # mpv draws straight to the screen through DRM/KMS, so no desktop is needed.
+# All player settings (volume, HDMI port, restart timing) live in /opt/fireplace/appsettings.json.
 [Unit]
-Description=Fireplace video loop (mpv on DRM/KMS)
+Description=Fireplace video loop (.NET host driving mpv)
 After=systemd-user-sessions.service sound.target
 Conflicts=getty@tty1.service
 After=getty@tty1.service
 
 [Service]
-Type=simple
+# The host tells systemd when it is up (Type=notify), so "systemctl start" and boot ordering are accurate.
+Type=notify
 User=fireplace
 Group=fireplace
 SupplementaryGroups=video render audio input tty
+
+# Creates /run/fireplace, owned by the fireplace user, for mpv's control socket (/run/fireplace/mpv.sock).
+RuntimeDirectory=fireplace
+WorkingDirectory=/opt/fireplace
 
 # A logind session on tty1 is what lets an unprivileged program take over the screen.
 PAMName=login
@@ -22,14 +29,9 @@ StandardInput=tty
 StandardOutput=journal
 StandardError=journal
 
-# --vo=drm            draw directly on the screen, no desktop
-# --hwdec=auto-safe   use the Pi's hardware video decoder if mpv can, otherwise decode in software (1080p30 is fine)
-# --fullscreen        fill the screen
-# --loop-file=inf     repeat forever; the clip is prepared to loop without a jump
-# --audio-device      HDMI port 0 (the one next to the USB-C power port); use vc4hdmi1 for the other port
-# --no-terminal, --no-osc, --really-quiet   no text, no on-screen controls
-ExecStart=/usr/bin/mpv --vo=drm --hwdec=auto-safe --fullscreen --loop-file=inf --no-terminal --no-osc --really-quiet \
-  --audio-device=alsa/hdmi:CARD=vc4hdmi0,DEV=0 --volume=100 /opt/fireplace/fireplace.mp4
+ExecStart=/opt/fireplace/FireplaceHost
+
+# The host already restarts mpv by itself. This only covers the host itself crashing.
 Restart=always
 RestartSec=3
 

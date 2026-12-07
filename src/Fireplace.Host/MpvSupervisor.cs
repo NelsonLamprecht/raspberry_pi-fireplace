@@ -1,0 +1,377 @@
+using System.Diagnostics;
+using System.Globalization;
+using Microsoft.Extensions.Options;
+
+namespace Fireplace.Host;
+
+/// <summary>
+/// Keeps mpv running. It starts mpv full screen on a loop, then every few seconds asks it (over its control
+/// socket) how far into the video it is. If mpv exits, stops answering, or stops moving through the video, it is
+/// killed and started again after a wait that grows when the failures keep coming.
+///
+///   start mpv  ->  wait for it to open its socket and begin playing  ->  check every few seconds
+///        ^                                                                       |
+///        |                                          exited / no answer / frozen  v
+///        +---------------------  wait (1 s, 2 s, 4 s ... up to 60 s)  <----  stop mpv
+/// </summary>
+internal sealed class MpvSupervisor : BackgroundService
+{
+    private readonly ILogger<MpvSupervisor> _log;
+    private readonly PlayerOptions _o;
+
+    public MpvSupervisor(ILogger<MpvSupervisor> log, IOptions<PlayerOptions> options)
+    {
+        _log = log;
+        _o = options.Value;
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        int failures = 0;   // restarts in a row without a stable run in between; sets the waiting time
+        int restarts = 0;   // total restarts since the host started, for the log
+
+        while (!stop.IsCancellationRequested)
+        {
+            var started = Stopwatch.StartNew();
+            string reason;
+            try
+            {
+                reason = await RunOnceAsync(stop);
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception e)
+            {
+                reason = e.Message;
+            }
+
+            if (stop.IsCancellationRequested)
+            {
+                break;
+            }
+
+            // A run that lasted a while ended for a new reason, so start the waiting over from the short delay.
+            if (started.Elapsed.TotalSeconds >= _o.StableAfterSeconds)
+            {
+                failures = 0;
+            }
+
+            // Exponential backoff: delay = first * 2^failures, never more than the maximum.
+            // (The exponent is capped at 16 only so the arithmetic cannot overflow.)
+            double delay = Math.Min(_o.RestartDelaySeconds * Math.Pow(2, Math.Min(failures, 16)), _o.MaxRestartDelaySeconds);
+            failures++;
+            restarts++;
+            _log.LogWarning("Player stopped after {Ran:F0} s: {Reason}. Restart #{Count} in {Delay:0.#} s.", started.Elapsed.TotalSeconds, reason, restarts, delay);
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(delay), stop);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+
+        _log.LogInformation("Supervisor stopped.");
+    }
+
+    /// <summary>
+    /// Start mpv once and watch it until it ends. Returns a short sentence saying why it ended (so the log can say
+    /// it). Returns normally only for a failure; a shutdown request surfaces as OperationCanceledException.
+    /// </summary>
+    private async Task<string> RunOnceAsync(CancellationToken stop)
+    {
+        if (!File.Exists(_o.VideoPath))
+        {
+            return $"the video '{_o.VideoPath}' does not exist";
+        }
+
+        if (!File.Exists(_o.MpvPath))
+        {
+            return $"mpv was not found at '{_o.MpvPath}' (install it with: sudo apt install mpv)";
+        }
+
+        PrepareSocket();
+
+        var psi = new ProcessStartInfo(_o.MpvPath)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (string arg in BuildArguments())
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var mpv = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        mpv.OutputDataReceived += (_, e) =>
+        {
+            if (!string.IsNullOrWhiteSpace(e.Data))
+            {
+                _log.LogInformation("mpv: {Line}", e.Data);
+            }
+        };
+        mpv.ErrorDataReceived += (_, e) =>
+        {
+            if (!string.IsNullOrWhiteSpace(e.Data))
+            {
+                _log.LogWarning("mpv: {Line}", e.Data);
+            }
+        };
+
+        mpv.Start();
+        mpv.BeginOutputReadLine();
+        mpv.BeginErrorReadLine();
+        _log.LogInformation("Started mpv (process {Pid}) playing {Video}.", mpv.Id, _o.VideoPath);
+
+        // Watch it on a separate task, and also wait for it to end by itself. Whichever finishes first decides.
+        using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        Task<string> watcher = WatchAsync(mpv, watchCts.Token);
+        Task exited = mpv.WaitForExitAsync(CancellationToken.None);
+
+        try
+        {
+            Task first = await Task.WhenAny(watcher, exited);
+            if (stop.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(stop);
+            }
+
+            if (first == exited)
+            {
+                return $"mpv exited with code {mpv.ExitCode}";
+            }
+
+            return await watcher;   // the watcher gave up on a stuck mpv; it is still running, so it is stopped below
+        }
+        finally
+        {
+            watchCts.Cancel();
+            await StopMpvAsync(mpv, stop.IsCancellationRequested);
+            try
+            {
+                File.Delete(_o.SocketPath);
+            }
+            catch
+            {
+                // an already-missing socket file is fine
+            }
+        }
+    }
+
+    /// <summary>The command line for mpv. Every option is explained here, once.</summary>
+    private IEnumerable<string> BuildArguments()
+    {
+        // --no-config           ignore any mpv settings files on the machine, so the behaviour is always the same
+        yield return "--no-config";
+
+        // --vo=drm              draw straight to the screen through DRM/KMS, no desktop needed
+        yield return $"--vo={_o.VideoOutput}";
+
+        // --hwdec=auto-safe     use the Pi's hardware video decoder when mpv trusts it, else decode on the CPU
+        yield return $"--hwdec={_o.HardwareDecoding}";
+
+        // --fullscreen          fill the screen
+        if (_o.Fullscreen)
+        {
+            yield return "--fullscreen";
+        }
+
+        // --loop-file=inf       repeat the one file forever (the video is prepared to loop without a jump)
+        yield return "--loop-file=inf";
+
+        // --no-terminal         do not read the keyboard or draw status text
+        // --no-osc              no on-screen controls
+        // --osd-level=0         no on-screen text of any kind
+        // --no-input-default-bindings   a stray key press on a connected keyboard must not pause or quit the video
+        yield return "--no-terminal";
+        yield return "--no-osc";
+        yield return "--osd-level=0";
+        yield return "--no-input-default-bindings";
+
+        // --msg-level=all=warn  only warnings and errors, which this host copies into the system log
+        yield return "--msg-level=all=warn";
+
+        // --input-ipc-server    the control socket this host uses to check on mpv (see MpvIpc)
+        yield return $"--input-ipc-server={_o.SocketPath}";
+
+        yield return $"--volume={_o.Volume.ToString(CultureInfo.InvariantCulture)}";
+
+        if (!string.IsNullOrWhiteSpace(_o.AudioDevice))
+        {
+            yield return $"--audio-device={_o.AudioDevice}";
+        }
+
+        if (!string.IsNullOrWhiteSpace(_o.AudioOutput))
+        {
+            yield return $"--ao={_o.AudioOutput}";
+        }
+
+        foreach (string extra in _o.ExtraArguments)
+        {
+            yield return extra;
+        }
+
+        // "--" marks the end of the options, so a file name can never be mistaken for one.
+        yield return "--";
+        yield return _o.VideoPath;
+    }
+
+    /// <summary>Make sure the socket's folder exists and no stale socket from a previous run is in the way.</summary>
+    private void PrepareSocket()
+    {
+        string? dir = Path.GetDirectoryName(_o.SocketPath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        if (File.Exists(_o.SocketPath))
+        {
+            File.Delete(_o.SocketPath);
+        }
+    }
+
+    /// <summary>
+    /// Watch a running mpv. Returns a sentence describing the problem once it decides mpv is stuck; ends quietly
+    /// (by cancellation) if mpv ends first or the host is shutting down.
+    /// </summary>
+    private async Task<string> WatchAsync(Process mpv, CancellationToken cancel)
+    {
+        var interval = TimeSpan.FromSeconds(_o.HealthCheckSeconds);
+        var replyTimeout = TimeSpan.FromSeconds(_o.ReplyTimeoutSeconds);
+
+        // ---- phase 1: wait until mpv answers with a playback position (it has opened the file and started)
+        var grace = Stopwatch.StartNew();
+        double? lastPosition = null;
+        while (lastPosition == null)
+        {
+            if (grace.Elapsed.TotalSeconds > _o.StartupGraceSeconds)
+            {
+                return $"mpv did not start playing within {_o.StartupGraceSeconds:0.#} s";
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(500), cancel);   // poll twice a second while starting
+            lastPosition = await TryReadPositionAsync(replyTimeout, cancel);
+        }
+
+        _log.LogInformation("Playing (position {Position:F1} s). Checking every {Interval:0.#} s.", lastPosition, _o.HealthCheckSeconds);
+
+        // ---- phase 2: keep checking that it answers AND that the picture is still moving through the video
+        int missed = 0;
+        while (true)
+        {
+            await Task.Delay(interval, cancel);
+
+            double? position = await TryReadPositionAsync(replyTimeout, cancel);
+            string? problem = null;
+            if (position == null)
+            {
+                problem = "no answer from mpv";
+            }
+            else if (Math.Abs(position.Value - lastPosition!.Value) < 0.001)
+            {
+                // Same position as last time. After 5 s of playback that means it is frozen (or paused by something).
+                problem = "playback is not moving";
+            }
+            else
+            {
+                lastPosition = position;
+            }
+
+            if (problem == null)
+            {
+                missed = 0;
+                continue;
+            }
+
+            missed++;
+            _log.LogWarning("Health check failed ({Problem}), {Missed} of {Max}.", problem, missed, _o.MaxMissedChecks);
+            if (missed >= _o.MaxMissedChecks)
+            {
+                return $"{problem} for {missed} checks in a row";
+            }
+        }
+    }
+
+    /// <summary>Ask mpv how many seconds into the video it is. Returns null if it does not answer properly.</summary>
+    private async Task<double?> TryReadPositionAsync(TimeSpan timeout, CancellationToken cancel)
+    {
+        try
+        {
+            var value = await MpvIpc.GetPropertyAsync(_o.SocketPath, "time-pos", timeout, cancel);
+            if (value is { ValueKind: System.Text.Json.JsonValueKind.Number } number)
+            {
+                return number.GetDouble();
+            }
+
+            return null;
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // socket not there yet, connection refused, no answer in time: all simply "not healthy right now"
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Make sure mpv is gone. On a normal shutdown it is asked to quit first, so it can hand the screen and the
+    /// sound device back cleanly. A stuck one is killed outright, because it will not listen.
+    /// </summary>
+    private async Task StopMpvAsync(Process mpv, bool shuttingDown)
+    {
+        if (mpv.HasExited)
+        {
+            return;
+        }
+
+        if (shuttingDown)
+        {
+            try
+            {
+                await MpvIpc.QuitAsync(_o.SocketPath, TimeSpan.FromSeconds(2));   // 2 s to deliver the request
+                if (await WaitForExitAsync(mpv, TimeSpan.FromSeconds(5)))        // 5 s for mpv to finish quitting
+                {
+                    return;
+                }
+            }
+            catch
+            {
+                // could not ask nicely; fall through and kill it
+            }
+        }
+
+        try
+        {
+            mpv.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // it exited between our check and the kill
+        }
+
+        await WaitForExitAsync(mpv, TimeSpan.FromSeconds(5));
+    }
+
+    private static async Task<bool> WaitForExitAsync(Process p, TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        try
+        {
+            await p.WaitForExitAsync(cts.Token);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+    }
+}

@@ -56,32 +56,44 @@ Plug the Pi into the TV's HDMI input (on a Pi 4, port **HDMI 0**, the micro-HDMI
 
 ## 4. Install on the Pi
 
-Copy the video and the install files over, then run the installer:
+A small .NET program, the **fireplace host**, starts at boot, launches `mpv` full screen on a loop, checks on it every few seconds, and restarts it if it exits or freezes (waiting a little longer after each repeated failure, up to a minute).
+
+On your PC, build the host for the Pi (needs the .NET 11 SDK; the Pi needs no .NET install). From the repository root:
+
+```powershell
+.\deploy\publish.ps1        # Windows (on Linux or macOS: ./deploy/publish.sh)
+```
+
+This gathers everything the Pi needs into `artifacts/pi`. Copy that folder and the video over, then run the installer:
 
 ```bash
-scp fireplace.mp4 deploy/install-video.sh deploy/fireplace-video.service deploy/asound.conf <user>@<hostname>.local:~/
+scp -r artifacts/pi fireplace.mp4 <user>@<hostname>.local:~/
 ssh <user>@<hostname>.local
-chmod +x install-video.sh && sudo ./install-video.sh ./fireplace.mp4
+cd pi && chmod +x install-video.sh FireplaceHost && sudo ./install-video.sh ../fireplace.mp4 ./FireplaceHost
 ```
 
 The installer:
 
 - installs `mpv` (the player) and the sound tools,
 - creates an unprivileged `fireplace` user,
-- puts the clip at `/opt/fireplace/fireplace.mp4`,
+- puts the clip at `/opt/fireplace/fireplace.mp4`, the host at `/opt/fireplace/FireplaceHost` and its settings at `/opt/fireplace/appsettings.json` (an existing settings file is kept),
 - makes HDMI the default sound output (`/etc/asound.conf`),
-- installs and starts `fireplace-video.service`, which runs on every boot, restarts if it ever crashes, and turns off the login prompt on the screen.
+- installs and starts `fireplace-video.service`, which runs the host on every boot and turns off the login prompt on the screen.
 
 The video should start within a few seconds. After a reboot it comes back by itself. A normal Pi OS Lite boot takes roughly 15 to 25 seconds before the video appears.
 
-To replace the clip later: copy the new file to `/opt/fireplace/fireplace.mp4` and run `sudo systemctl restart fireplace-video`.
+To replace the clip later: copy the new file to `/opt/fireplace/fireplace.mp4` and run `sudo systemctl restart fireplace-video`. To update the host, run the publish step and the installer again.
 
 ## 5. Settings
 
+Settings are in `/opt/fireplace/appsettings.json`, in the `Player` section. After editing, run `sudo systemctl restart fireplace-video`.
+
 | What | How |
 | --- | --- |
-| Volume | The TV's volume is the easiest. In software: edit `--volume=100` in `/etc/systemd/system/fireplace-video.service` (0 to 100), then `sudo systemctl daemon-reload && sudo systemctl restart fireplace-video`. |
-| Other HDMI port | Change `vc4hdmi0` to `vc4hdmi1` in both `/etc/asound.conf` and the service file. |
+| Volume | The TV's volume is the easiest. In software: `Volume` (0 to 100). |
+| Other HDMI port | Change `vc4hdmi0` to `vc4hdmi1` in `AudioDevice` and in `/etc/asound.conf`. |
+| Another clip | `VideoPath`. |
+| Restart behaviour | `HealthCheckSeconds`, `MaxMissedChecks`, `RestartDelaySeconds`, `MaxRestartDelaySeconds` and the others are explained in `src/Fireplace.Host/PlayerOptions.cs`. |
 | Stop it, to get a console | `sudo systemctl stop fireplace-video` over SSH. |
 | Turn it off for good | `sudo systemctl disable --now fireplace-video` |
 
@@ -99,9 +111,10 @@ and add `disable_splash=1` as a line in `/boot/firmware/config.txt`.
 
 This setup was assembled to the documentation but **has not been run on real Pi hardware yet**, so please treat the first boot as a test.
 
-- **Black screen:** `journalctl -u fireplace-video -b` shows mpv's messages. Make sure `/boot/firmware/config.txt` has `dtoverlay=vc4-kms-v3d` (the default) and not `vc4-fkms-v3d`.
-- **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run it by hand over SSH after `sudo systemctl stop fireplace-video`: `sudo -u fireplace mpv --vo=drm --fullscreen --loop-file=inf /opt/fireplace/fireplace.mp4`. If it only stutters, prepare a lighter clip with `--size 1280x720`.
+- **Black screen:** `journalctl -u fireplace-video -b` shows the host's messages (it logs every start, restart and the reason) and mpv's. Make sure `/boot/firmware/config.txt` has `dtoverlay=vc4-kms-v3d` (the default) and not `vc4-fkms-v3d`.
+- **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run mpv by hand over SSH after `sudo systemctl stop fireplace-video`: `sudo -u fireplace mpv --vo=drm --fullscreen --loop-file=inf /opt/fireplace/fireplace.mp4`. You can set `HardwareDecoding` to `no` in `appsettings.json` to compare. If it only stutters, prepare a lighter clip with `--size 1280x720`.
 - **No sound:** `aplay -l` should list `vc4hdmi0` and `vc4hdmi1`. Test with `speaker-test -c2 -D default`. Check the TV input and that the clip has an audio track: `ffprobe fireplace.mp4`.
+- **Keeps restarting:** the log line "Player stopped after ..." gives the reason (mpv exited with a code, or did not answer or advance). A "video file not found" message means `VideoPath` is wrong.
 - **Permission denied on /dev/dri:** `id fireplace` should list `video` and `render`.
 - **A visible jump at the loop point:** raise `--fade` (for example 3 or 4) when preparing, or use a longer source clip.
 - **Prepare step fails:** it prints ffmpeg's message. Missing `ffprobe` or `ffmpeg` is the usual cause (see section 1).
