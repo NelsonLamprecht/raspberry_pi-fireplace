@@ -1,0 +1,117 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="VideoLoop.Imager.Gui.MainWindow"
+        Title="Video Loop Imager for Raspberry Pi"
+        Width="760" Height="860" MinWidth="640" MinHeight="600">
+
+  <Window.Styles>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontSize" Value="16" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+  </Window.Styles>
+
+  <!-- Top: settings in labelled groups (scrolls). Bottom: card choice, Write button, progress and log. -->
+  <DockPanel Margin="16">
+
+    <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="0,12,0,0">
+      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+        <TextBlock Grid.Column="0" Text="SD card" VerticalAlignment="Center" />
+        <ComboBox Grid.Column="1" x:Name="DiskBox" HorizontalAlignment="Stretch" />
+        <Button Grid.Column="2" x:Name="RefreshButton" Content="Refresh" />
+      </Grid>
+      <TextBlock x:Name="DiskNote" Foreground="Gray" TextWrapping="Wrap" />
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+        <TextBox Grid.Column="0" x:Name="ConfirmBox" PlaceholderText="Type ERASE to confirm the card above will be wiped" />
+        <Button Grid.Column="1" x:Name="WriteButton" Content="Write card" IsEnabled="False" />
+      </Grid>
+      <ProgressBar x:Name="Bar" Minimum="0" Maximum="100" Height="8" />
+      <TextBlock x:Name="ProgressText" />
+      <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" Height="140" />
+    </StackPanel>
+
+    <ScrollViewer>
+      <StackPanel Spacing="14">
+
+        <StackPanel Spacing="6">
+          <TextBlock Classes="section" Text="Video" />
+          <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+            <TextBlock Grid.Row="0" Text="Video file" VerticalAlignment="Center" />
+            <TextBox Grid.Row="0" Grid.Column="1" x:Name="VideoBox" />
+            <Button Grid.Row="0" Grid.Column="2" x:Name="VideoBrowse" Content="Browse..." />
+            <TextBlock Grid.Row="1" Text="Player build" VerticalAlignment="Center" />
+            <TextBox Grid.Row="1" Grid.Column="1" x:Name="PublishBox" PlaceholderText="artifacts/pi (from deploy/publish.ps1)" />
+            <Button Grid.Row="1" Grid.Column="2" x:Name="PublishBrowse" Content="Browse..." />
+          </Grid>
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+          <TextBlock Classes="section" Text="Operating system" />
+          <Grid ColumnDefinitions="140,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+            <TextBlock Grid.Row="0" Text="Image" VerticalAlignment="Center" />
+            <TextBox Grid.Row="0" Grid.Column="1" x:Name="ImageBox" PlaceholderText="Empty: download the latest Raspberry Pi OS Lite (64-bit)" />
+            <Button Grid.Row="0" Grid.Column="2" x:Name="ImageBrowse" Content="Browse..." />
+            <CheckBox Grid.Row="1" Grid.Column="1" x:Name="BundleBox" Content="Bundle mpv on the card (first boot needs no network)" />
+            <CheckBox Grid.Row="2" Grid.Column="1" x:Name="VerifyBox" Content="Read the card back to verify it" />
+          </Grid>
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+          <TextBlock Classes="section" Text="This Pi" />
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+            <TextBlock Grid.Row="0" Text="Hostname" VerticalAlignment="Center" />
+            <TextBox Grid.Row="0" Grid.Column="1" x:Name="HostBox" />
+            <TextBlock Grid.Row="1" Text="User name" VerticalAlignment="Center" />
+            <TextBox Grid.Row="1" Grid.Column="1" x:Name="UserBox" />
+            <TextBlock Grid.Row="2" Text="Password" VerticalAlignment="Center" />
+            <TextBox Grid.Row="2" Grid.Column="1" x:Name="PasswordBox" PasswordChar="•" PlaceholderText="Empty: no password, log in with an SSH key" />
+            <TextBlock Grid.Row="3" Text="SSH public key" VerticalAlignment="Center" />
+            <TextBox Grid.Row="3" Grid.Column="1" x:Name="KeyBox" PlaceholderText="~/.ssh/id_ed25519.pub" />
+            <CheckBox Grid.Row="4" Grid.Column="1" x:Name="SshBox" Content="Enable SSH" />
+          </Grid>
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+          <TextBlock Classes="section" Text="Network" />
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+            <TextBlock Grid.Row="0" Text="Wi-Fi name" VerticalAlignment="Center" />
+            <TextBox Grid.Row="0" Grid.Column="1" x:Name="SsidBox" PlaceholderText="Empty: wired Ethernet only (the video needs no network)" />
+            <TextBlock Grid.Row="1" Text="Wi-Fi password" VerticalAlignment="Center" />
+            <TextBox Grid.Row="1" Grid.Column="1" x:Name="WifiPasswordBox" PasswordChar="•" />
+            <TextBlock Grid.Row="2" Text="Wi-Fi country" VerticalAlignment="Center" />
+            <TextBox Grid.Row="2" Grid.Column="1" x:Name="CountryBox" MaxLength="2" Width="60" HorizontalAlignment="Left" />
+            <CheckBox Grid.Row="3" Grid.Column="1" x:Name="HiddenBox" Content="Hidden network" />
+          </Grid>
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+          <TextBlock Classes="section" Text="Locale" />
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+            <TextBlock Grid.Row="0" Text="Time zone" VerticalAlignment="Center" />
+            <TextBox Grid.Row="0" Grid.Column="1" x:Name="TimezoneBox" PlaceholderText="America/Chicago" />
+            <TextBlock Grid.Row="1" Text="Keyboard layout" VerticalAlignment="Center" />
+            <TextBox Grid.Row="1" Grid.Column="1" x:Name="KeyboardBox" PlaceholderText="us" />
+          </Grid>
+        </StackPanel>
+
+        <StackPanel Spacing="6">
+          <TextBlock Classes="section" Text="Playback and system" />
+          <Grid ColumnDefinitions="140,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="6">
+            <TextBlock Grid.Row="0" Text="HDMI port" VerticalAlignment="Center" />
+            <ComboBox Grid.Row="0" Grid.Column="1" x:Name="HdmiBox">
+              <ComboBoxItem Content="HDMI 0 (next to USB-C power)" />
+              <ComboBoxItem Content="HDMI 1" />
+            </ComboBox>
+            <TextBlock Grid.Row="1" Text="Volume" VerticalAlignment="Center" />
+            <Slider Grid.Row="1" Grid.Column="1" x:Name="VolumeSlider" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" />
+            <CheckBox Grid.Row="2" Grid.Column="1" x:Name="AudioBox" Content="Play the video's sound over HDMI" />
+            <CheckBox Grid.Row="3" Grid.Column="1" x:Name="QuietBox" Content="Quiet boot (no rainbow, logos or boot text)" />
+            <CheckBox Grid.Row="4" Grid.Column="1" x:Name="BluetoothBox" Content="Turn Bluetooth off" />
+            <CheckBox Grid.Row="5" Grid.Column="1" x:Name="UpdatesBox" Content="Automatic security updates (needs network)" />
+          </Grid>
+        </StackPanel>
+
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

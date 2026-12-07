@@ -1,0 +1,213 @@
+using Xunit;
+
+namespace VideoLoop.Imager.Tests;
+
+public class HashingTests
+{
+    [Fact]
+    public void Sha512CryptMatchesTheSpecificationTestVector()
+    {
+        // From https://www.akkadia.org/drepper/SHA-crypt.txt, the "Hello world!" / "saltstring" example.
+        Assert.Equal(
+            "$6$saltstring$svn8UoSVapNtMuq1ukKS4tPQd8iKwSMHWjl/O817G3uBnIFNjnQJuesI68u4OTLiBFdcbYEdFCoEOfaS35inz1",
+            Sha512Crypt.Hash("Hello world!", "saltstring"));
+    }
+
+    [Fact]
+    public void Sha512CryptUsesAFreshSaltEachTime()
+    {
+        Assert.NotEqual(Sha512Crypt.Hash("same"), Sha512Crypt.Hash("same"));
+    }
+
+    [Fact]
+    public void WifiKeyMatchesTheIeeeTestVector()
+    {
+        // IEEE 802.11i-2004, annex H.4: passphrase "password", SSID "IEEE".
+        Assert.Equal("f42c6fc52df0ebef9ebb4b90b38a5f902e83fe1b135a70e23aed762e9710a12e", WifiPsk.Derive("IEEE", "password"));
+    }
+
+    [Fact]
+    public void WifiPasswordsOutsideEightToSixtyThreeCharactersAreRefused()
+    {
+        Assert.Throws<ArgumentException>(() => WifiPsk.Derive("net", "short"));
+    }
+}
+
+public class DebVersionTests
+{
+    [Theory]
+    [InlineData("1.0~rc1", "1.0")]
+    [InlineData("1.9", "1.10")]
+    [InlineData("2.0", "1:0.1")]
+    [InlineData("1.0-1", "1.0-1+rpt1")]
+    [InlineData("2.41-12", "2.41-12+deb13u1")]
+    [InlineData("1.0a", "1.0+")]
+    [InlineData("7:7.1.1-1+b1", "7:7.1.1-1+rpt1")]
+    public void OlderSortsFirst(string older, string newer)
+    {
+        Assert.True(DebVersion.Compare(older, newer) < 0);
+        Assert.True(DebVersion.Compare(newer, older) > 0);
+    }
+
+    [Fact]
+    public void EqualVersionsCompareEqual()
+    {
+        Assert.Equal(0, DebVersion.Compare("1:2.0-1", "1:2.0-1"));
+        Assert.Equal(0, DebVersion.Compare("1.01", "1.1"));
+    }
+}
+
+public class ResolverTests
+{
+    private const string Packages = """
+        Package: mpv
+        Version: 0.40.0-1
+        Priority: optional
+        Depends: libmpv2 (= 0.40.0-1), libc6 (>= 2.38), libasound2t64 | liboss
+        Recommends: yt-dlp
+        Filename: pool/main/m/mpv/mpv_0.40.0-1_arm64.deb
+        Size: 100
+        SHA256: aa
+
+        Package: libmpv2
+        Version: 0.40.0-1
+        Priority: optional
+        Depends: libavcodec61 (>= 7:7.0), libgl1
+        Filename: pool/main/m/mpv/libmpv2_0.40.0-1_arm64.deb
+        Size: 200
+        SHA256: bb
+
+        Package: libavcodec61
+        Version: 7:7.1.1-1
+        Priority: optional
+        Filename: pool/main/f/ffmpeg/libavcodec61_7.1.1-1_arm64.deb
+        Size: 300
+        SHA256: cc
+
+        Package: libglvnd-gl
+        Version: 1.7.0-1
+        Priority: optional
+        Provides: libgl1
+        Filename: pool/main/libg/libglvnd-gl_1.7.0-1_arm64.deb
+        Size: 50
+        SHA256: dd
+
+        Package: libc6
+        Version: 2.41-12
+        Priority: required
+        Filename: pool/main/g/glibc/libc6_2.41-12_arm64.deb
+        Size: 999
+        SHA256: ee
+
+        Package: libasound2t64
+        Version: 1.2.14-1
+        Priority: optional
+        Filename: pool/main/a/alsa-lib/libasound2t64_1.2.14-1_arm64.deb
+        Size: 60
+        SHA256: ff
+
+        Package: alsa-utils
+        Version: 1.2.14-1
+        Priority: optional
+        Depends: libasound2t64
+        Filename: pool/main/a/alsa-utils/alsa-utils_1.2.14-1_arm64.deb
+        Size: 70
+        SHA256: 11
+        """;
+
+    // The Raspberry Pi archive's build of the same library, with a higher version: it must win.
+    private const string PiPackages = """
+        Package: libavcodec61
+        Version: 7:7.1.1-1+rpt1
+        Priority: optional
+        Filename: pool/main/f/ffmpeg/libavcodec61_7.1.1-1+rpt1_arm64.deb
+        Size: 310
+        SHA256: 99
+        """;
+
+    [Fact]
+    public void ResolvesDependenciesSkipsTheBaseSystemAndPrefersTheNewestBuild()
+    {
+        var index = new PackageIndex();
+        index.Add("https://pi.example", PiPackages);
+        index.Add("https://debian.example", Packages);
+
+        var result = index.Resolve(["mpv", "alsa-utils"]);
+        var names = result.Select(p => p.Name).ToList();
+
+        Assert.Equal(["alsa-utils", "libasound2t64", "libavcodec61", "libglvnd-gl", "libmpv2", "mpv"], names);
+        Assert.DoesNotContain("libc6", names);
+        Assert.DoesNotContain("yt-dlp", names);
+        Assert.Equal("7:7.1.1-1+rpt1", result.Single(p => p.Name == "libavcodec61").Version);
+        Assert.Equal("https://pi.example/pool/main/f/ffmpeg/libavcodec61_7.1.1-1+rpt1_arm64.deb", result.Single(p => p.Name == "libavcodec61").Url);
+    }
+
+    [Fact]
+    public void MissingDependencyIsAnError()
+    {
+        var index = new PackageIndex();
+        index.Add("https://debian.example", "Package: mpv\nVersion: 1\nDepends: nothere\nFilename: a.deb\nSize: 1\nSHA256: 00\n");
+        Assert.Throws<InvalidOperationException>(() => index.Resolve(["mpv"]));
+    }
+}
+
+public class BootPartitionTests : IDisposable
+{
+    private readonly string root = Directory.CreateTempSubdirectory("boot-").FullName;
+    private readonly string source = Directory.CreateTempSubdirectory("src-").FullName;
+
+    public void Dispose()
+    {
+        Directory.Delete(root, recursive: true);
+        Directory.Delete(source, recursive: true);
+    }
+
+    [Fact]
+    public void WritesCloudInitPlayerFilesAndBootOptions()
+    {
+        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\r\ndtparam=audio=on\r\n");
+        File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
+        Assert.True(BootPartition.Looks(root));
+
+        var script = Path.Combine(source, "install.sh");
+        File.WriteAllText(script, "#!/bin/bash\r\necho hi\r\n");
+        var video = Path.Combine(source, "clip.mkv");
+        File.WriteAllBytes(video, [1, 2, 3, 13, 10]);
+        var appSettings = Path.Combine(source, "appsettings.json");
+        File.WriteAllText(appSettings, """{ "Player": { "Volume": 100, "VideoOutput": "drm" } }""");
+
+        var settings = new ImagerSettings { WifiSsid = "Home", HdmiPort = 1, Volume = 40, Audio = false };
+        var answers = new CardAnswers("living-room", null, ["ssh-ed25519 AAAAkey me@pc"], WifiPsk.Derive("Home", "password1"));
+        var payload = new Payload([(script, "install.sh"), (video, "loop.mp4")], appSettings, null);
+
+        BootPartition.Prepare(root, settings, answers, payload);
+
+        var folder = Path.Combine(root, "videoloop");
+
+        // Scripts get Linux line endings; the video is copied byte for byte (its 13,10 must survive).
+        Assert.Equal("#!/bin/bash\necho hi\n", File.ReadAllText(Path.Combine(folder, "install.sh")));
+        Assert.Equal(new byte[] { 1, 2, 3, 13, 10 }, File.ReadAllBytes(Path.Combine(folder, "loop.mp4")));
+
+        var app = File.ReadAllText(Path.Combine(folder, "appsettings.json"));
+        Assert.Contains("vc4hdmi1", app);
+        Assert.Contains("\"Volume\": 40", app);
+        Assert.Contains("--aid=no", app);
+        Assert.Contains("\"VideoOutput\": \"drm\"", app);
+        Assert.Contains("vc4hdmi1", File.ReadAllText(Path.Combine(folder, "asound.conf")));
+
+        var userData = File.ReadAllText(Path.Combine(root, "user-data"));
+        Assert.StartsWith("#cloud-config\n", userData);
+        Assert.Contains("hostname: \"living-room\"", userData);
+        Assert.Contains("lock_passwd: true", userData);
+        Assert.Contains("- \"ssh-ed25519 AAAAkey me@pc\"", userData);
+        Assert.Contains("/boot/firmware/videoloop/firstboot.sh", userData);
+
+        var network = File.ReadAllText(Path.Combine(root, "network-config"));
+        Assert.Contains("\"Home\":", network);
+        Assert.DoesNotContain("password1", network);
+
+        Assert.Contains("dtoverlay=disable-bt", File.ReadAllText(Path.Combine(root, "config.txt")));
+        var cmdline = File.ReadAllText(Path.Combine(root, "cmdline.txt"));
+        Assert.Equal("console=tty1 root=PARTUUID=abc rootwait quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0\n", cmdline);
+    }
+}

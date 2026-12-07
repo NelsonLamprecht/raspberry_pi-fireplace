@@ -1,20 +1,31 @@
 <Solution>
   <Folder Name="/docs/">
     <File Path="docs/VIDEO.md" />
+    <File Path="docs/IMAGER.md" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="README.md" />
     <File Path=".editorconfig" />
     <File Path=".gitignore" />
     <File Path="Directory.Build.props" />
+    <File Path=".gitattributes" />
   </Folder>
   <Folder Name="/deploy/">
     <File Path="deploy/asound.conf" />
     <File Path="deploy/videoloop.service" />
     <File Path="deploy/install.sh" />
+    <File Path="deploy/firstboot.sh" />
     <File Path="deploy/publish.sh" />
     <File Path="deploy/publish.ps1" />
   </Folder>
   <Project Path="src/VideoLoop.Host/VideoLoop.Host.csproj" />
   <Project Path="src/VideoLoop.Prep/VideoLoop.Prep.csproj" />
+  <Folder Name="/imager/">
+    <Project Path="src/VideoLoop.Imager.Core/VideoLoop.Imager.Core.csproj" />
+    <Project Path="src/VideoLoop.Imager/VideoLoop.Imager.csproj" />
+    <Project Path="src/VideoLoop.Imager.Gui/VideoLoop.Imager.Gui.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/VideoLoop.Imager.Tests/VideoLoop.Imager.Tests.csproj" />
+  </Folder>
 </Solution>
