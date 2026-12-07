@@ -57,7 +57,11 @@ internal sealed partial class WindowsDisks : DiskPlatform
         };
 
         var disks = new List<DiskInfo>();
-        using var search = new ManagementObjectSearcher("SELECT Index, Model, Size, InterfaceType, MediaType FROM Win32_DiskDrive");
+        // DeviceID must be selected: it is the class's key, and without it WMI returns objects with no path,
+        // on which GetRelated (used to find the drive letters) throws "Operation is not valid due to the
+        // current state of the object".
+        using var search = new ManagementObjectSearcher(
+            "SELECT DeviceID, Index, Model, Size, InterfaceType, MediaType FROM Win32_DiskDrive");
         foreach (ManagementObject drive in search.Get())
         {
             using (drive)
