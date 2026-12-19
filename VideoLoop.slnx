@@ -27,5 +27,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/VideoLoop.Imager.Tests/VideoLoop.Imager.Tests.csproj" />
+    <Project Path="tests/VideoLoop.Prep.Tests/VideoLoop.Prep.Tests.csproj" />
   </Folder>
 </Solution>
