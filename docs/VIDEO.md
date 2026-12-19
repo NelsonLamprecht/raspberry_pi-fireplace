@@ -28,14 +28,18 @@ dotnet run --project src/VideoLoop.Prep -c Release -- --input clip.mp4 --out loo
 
 What it does, and what it prints first:
 
-1. **Reads the clip**: length, frame rate, size, and whether it has sound.
+1. **Reads the clip**: length, frame rate, size, codec, video bitrate, and whether it has sound.
 2. **Makes it loop.** The last 2 seconds are cross-dissolved into the first 2 seconds, and those first 2 seconds are then removed. When the player jumps from the end back to the start, the picture carries on smoothly. Change the length with `--fade 3`.
-3. **Fits it to the Pi**: scales and crops to 1920x1080 and encodes H.264 High profile, level 4.2, 4:2:0, at most 10 Mbit/s. The frame rate is kept as filmed up to 60 fps (a 120 fps clip becomes 60 fps); for sizes bigger than 1920x1080 it is capped at 30 fps instead. Level 4.2 is the H.264 level for 1080p at 60 fps, and the Pi 4 can decode it (in hardware when the player manages it, otherwise on its four CPU cores). Choose a rate yourself with `--fps 30`, for example to make a smaller file.
+3. **Fits it to the Pi**: scales and crops to 1920x1080 and encodes H.264 High profile, level 4.2, 4:2:0. The frame rate is kept as filmed up to 60 fps (a 120 fps clip becomes 60 fps); for sizes bigger than 1920x1080 it is capped at 30 fps instead. Level 4.2 is the H.264 level for 1080p at 60 fps, and the Pi 4 can decode it (in hardware when the player manages it, otherwise on its four CPU cores). Choose a rate yourself with `--fps 30`, for example to make a smaller file.
+
+   **Bitrate cap.** The peak bitrate is the clip's own video bitrate, at most 10 Mbit/s and at least 1 Mbit/s. Re-encoding cannot add detail that is not in the clip, so spending more bits than the clip had would only make a bigger file. When the output has fewer pixels per second than the clip (for example 4K to 1080p, or 60 to 30 fps), the cap is lowered by the same ratio. If the clip's bitrate is unknown, the cap is 10 Mbit/s. The tool prints the cap it chose (`Peak bitrate: 4.2 Mbit/s (the clip's own rate; --maxrate to change)`); set your own with `--maxrate 8M`.
+
+   **HEVC.** `--codec hevc` encodes HEVC (H.265) Main profile, level 4.1 instead, which gives a noticeably smaller file at the same quality but takes longer to encode. The Pi 4 and the Pi 5 both have a hardware HEVC decoder. The Pi 5 has no H.264 hardware decoder at all, so HEVC is the better choice there. With mpv on Raspberry Pi OS, if HEVC playback is choppy with the default `auto-safe`, set `"HardwareDecoding": "drm"` in `appsettings.json`.
 4. **Sound.** If the clip has its own sound, it is kept and looped with the same cross-fade, so there is no click at the loop point. A silent clip, which is common for stock footage, gives a silent loop. Use `--audio none` to drop the clip's sound on purpose.
 
 While it encodes, it shows a progress line with the percentage, the encoded time, the speed and an estimate of the time left (`Encoding: 42.3%  16:22 / 38:42  speed 2.1x  ETA 9m 05s`).
 
-Other options: `--crf 16` (better quality, bigger file), `--preset veryfast` (quicker, bigger file), `--size 1280x720`, `--fps 30`. Run it with `--help` for the full list.
+Other options: `--codec hevc` (smaller file, slower encode), `--crf 16` (better quality, bigger file; the default is 18 for H.264 and 22 for HEVC), `--maxrate 8M` (peak bitrate; the default is the clip's own bitrate, at most 10M), `--preset veryfast` (quicker, bigger file), `--size 1280x720`, `--fps 30`. Run it with `--help` for the full list.
 
 Preview `loop.mp4` on your PC with any video player set to repeat, and listen to the loop point.
 
@@ -112,4 +116,5 @@ This setup was assembled to the documentation but **has not been run on real Pi 
 - **Keeps restarting:** the log line "Player stopped after ..." gives the reason (mpv exited with a code, or did not answer or advance). A "video file not found" message means `VideoPath` is wrong.
 - **Permission denied on /dev/dri:** `id videoloop` should list `video` and `render`.
 - **A visible jump at the loop point:** raise `--fade` (for example 3 or 4) when preparing, or use a longer source clip.
+- **Prepared file is bigger than the source:** the peak bitrate is capped at the clip's own bitrate (the `Peak bitrate:` line shows the cap), but a short clip can still come out a little bigger, and a clip whose bitrate ffprobe cannot read gets the 10 Mbit/s default. For a smaller file use `--codec hevc`, a higher `--crf` (20 to 23), `--fps 30` for a 60 fps clip, or a lower `--maxrate`.
 - **Prepare step fails:** it prints ffmpeg's message. Missing `ffprobe` or `ffmpeg` is the usual cause (see section 1).
