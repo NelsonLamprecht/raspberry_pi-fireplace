@@ -1,16 +1,15 @@
 # Play any video on a loop on the Pi
 
-Video Loop turns a Pi into a single-purpose looping video player. The example used throughout is a fireplace clip (for example a free one from Pexels), but any video works. The clip is prepared so it loops without a visible jump and plays from boot on the Pi's HDMI output, with sound.
+Video Loop turns a Pi into a single-purpose looping video player. Any video works. The clip is prepared so it loops without a visible jump and plays from boot on the Pi's HDMI output, with sound.
 
 Two steps: **prepare** the clip on your PC (section 2), then **install** it on the Pi (section 4). Sections 1 and 3 are one-time setup.
 
-## 0. The clip (the fireplace example)
+## 0. The clip
 
-Pexels videos are free to use under the [Pexels license](https://www.pexels.com/license/). Please read it yourself before relying on it. This repository does not contain the clip, and `*.mp4` files are git-ignored so nobody commits one by accident.
+Use any video you have the rights to: one you filmed yourself, or one with a free licence, such as from [Pexels](https://www.pexels.com/videos/) (free to use under the [Pexels license](https://www.pexels.com/license/); please read it yourself before relying on it). This repository does not contain a clip, and `*.mp4` and `*.mkv` files are git-ignored so nobody commits one by accident.
 
-1. Open the clip page in your browser: <https://www.pexels.com/video/burning-logs-in-a-fireplace-13270910/>
-2. Use **Free Download** and pick a size. 1920x1080 (HD) is enough, because the Pi plays 1080p; a 4K download only makes the preparation slower.
-3. Save it next to the repository, for example as `pexels-loop.mp4`.
+1. Get the clip in any format ffmpeg reads. 1920x1080 is enough, because the Pi plays 1080p; a 4K source only makes the preparation slower.
+2. Save it next to the repository, for example as `clip.mp4`.
 
 Longer clips hide the loop better. If the clip is short, the repetition is easier to notice, although the loop point itself is blended away.
 
@@ -24,7 +23,7 @@ Longer clips hide the loop better. If the clip is short, the repetition is easie
 From the repository folder:
 
 ```bash
-dotnet run --project src/VideoLoop.Prep -c Release -- --input pexels-loop.mp4 --out loop.mp4
+dotnet run --project src/VideoLoop.Prep -c Release -- --input clip.mp4 --out loop.mp4
 ```
 
 What it does, and what it prints first:
@@ -108,7 +107,7 @@ and add `disable_splash=1` as a line in `/boot/firmware/config.txt`.
 This setup was assembled to the documentation but **has not been run on real Pi hardware yet**, so please treat the first boot as a test.
 
 - **Black screen:** `journalctl -u videoloop -b` shows the host's messages (it logs every start, restart and the reason) and mpv's. Make sure `/boot/firmware/config.txt` has `dtoverlay=vc4-kms-v3d` (the default) and not `vc4-fkms-v3d`.
-- **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run mpv by hand over SSH after `sudo systemctl stop videoloop`: `sudo -u fireplace mpv --vo=drm --fullscreen --loop-file=inf /opt/videoloop/loop.mp4`. You can set `HardwareDecoding` to `no` in `appsettings.json` to compare. If it only stutters, prepare a lighter clip with `--size 1280x720`.
+- **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run mpv by hand over SSH after `sudo systemctl stop videoloop`: `sudo -u videoloop mpv --vo=drm --fullscreen --loop-file=inf /opt/videoloop/loop.mp4`. You can set `HardwareDecoding` to `no` in `appsettings.json` to compare. If it only stutters, prepare a lighter clip with `--size 1280x720`.
 - **No sound:** `aplay -l` should list `vc4hdmi0` and `vc4hdmi1`. Test with `speaker-test -c2 -D default`. Check the TV input and that the clip has an audio track: `ffprobe loop.mp4`.
 - **Keeps restarting:** the log line "Player stopped after ..." gives the reason (mpv exited with a code, or did not answer or advance). A "video file not found" message means `VideoPath` is wrong.
 - **Permission denied on /dev/dri:** `id videoloop` should list `video` and `render`.
