@@ -11,8 +11,9 @@ namespace VideoLoop.Prep;
 ///   2. ffmpeg makes it loop without a visible jump. The clip is "cross-dissolved" onto itself: its last F frames
 ///      are blended into its first F frames, and the result is the clip without those first F frames.
 ///      When the player jumps from the last frame back to the first, the picture continues smoothly.
-///   3. The picture is scaled and cropped to 1920x1080 and encoded as H.264 High profile level 4.1, which the
-///      Pi 4 can play (hardware-decoded when the player manages it, otherwise by its four CPU cores).
+///   3. The picture is scaled and cropped to 1920x1080 and encoded as H.264 High profile level 4.2, which the
+///      Pi 4 can play (hardware-decoded when the player manages it, otherwise by its four CPU cores). The frame
+///      rate is kept up to 60 fps at 1080p or smaller (up to 30 fps above that); see FrameRate.
 ///   4. Sound: the clip's own sound is looped the same way, or, if it is silent (or you ask for it), crackling
 ///      sound is synthesised and looped without a click.
 /// </summary>
@@ -57,9 +58,10 @@ internal static class Program
             return 1;
         }
 
-        // Keep the source frame rate unless it is faster than 30 (smooth for fire, and easy on the Pi).
-        double fps = probe.Fps > 30.5 ? 30.0 : probe.Fps;
-        string fpsExpr = probe.Fps > 30.5 ? "30" : probe.FpsText;
+        // Keep the source frame rate, capped at 60 fps for 1080p or smaller and 30 fps above that, unless the user
+        // asked for a rate with --fps (see FrameRate for the reasoning). Every frame count below (the loop length,
+        // the cross-fade, the keyframe interval and so the progress total) is derived from this one rate.
+        (double fps, string fpsExpr) = FrameRate.Choose(probe.Fps, probe.FpsText, o.Width, o.Height, o.Fps);
         int n = (int)Math.Floor(probe.Duration * fps) - 2;   // frames we can rely on (-2: avoid a short last frame)
         int f = (int)Math.Round(o.FadeSeconds * fps);        // frames in the cross-dissolve
         if (f < 1 || n < f * 3)
@@ -152,11 +154,20 @@ internal static class Program
                 args2.Add("-an");
             }
 
-            // H.264 High profile, level 4.1 (1080p up to 30 fps with a modest bitrate), 4:2:0, and a keyframe every
-            // 2 seconds. "faststart" puts the index at the front so playback begins at once.
+            // H.264 High profile, level 4.2, 4:2:0, and a keyframe every 2 seconds. "faststart" puts the index at the
+            // front so playback begins at once.
+            //
+            // Level 4.2 is the H.264 level that covers 1920x1080 at 60 fps: it allows 522,240 macroblocks (16x16
+            // pixel blocks) per second, and 1080p60 needs 8,160 x 60 = 489,600. Level 4.1 (used before) stops at
+            // 245,760, which is only 1080p30. Level 4.2 is also the highest level the Pi 4's H.264 hardware decoder
+            // is rated for, and its frame-size and bitrate limits are the same as 4.1's, so 30 fps output stays
+            // just as playable. Level 4.2 allows up to 62.5 Mbit/s for High profile; the default --maxrate of
+            // 10 Mbit/s (with a 20 Mbit buffer) is far below that, so nothing else has to change for 60 fps to stay
+            // decodable. At the same CRF, doubling the frame rate costs much less than twice the bits, because
+            // neighbouring frames are more alike; raise --maxrate (for example 16M) if fast flames look blocky.
             args2.AddRange(new[]
             {
-                "-c:v", "libx264", "-profile:v", "high", "-level", "4.1", "-preset", o.Preset, "-crf", o.Crf.ToString(CultureInfo.InvariantCulture),
+                "-c:v", "libx264", "-profile:v", "high", "-level", "4.2", "-preset", o.Preset, "-crf", o.Crf.ToString(CultureInfo.InvariantCulture),
                 "-maxrate", o.MaxRate, "-bufsize", "20M", "-g", ((int)Math.Round(fps * 2)).ToString(CultureInfo.InvariantCulture),
                 "-movflags", "+faststart", "-shortest", o.Out,
             });
@@ -363,6 +374,7 @@ internal sealed class Opt
     public string Out = "loop.mp4", Ffmpeg = "ffmpeg", Ffprobe = "ffprobe", Preset = "slow", Audio = "auto", MaxRate = "10M";
     public int Width = 1920, Height = 1080, Crf = 18;
     public double FadeSeconds = 2;
+    public double? Fps;
     public float Volume = 0.8f;
     public string? SoundPreview, AudioFile;
     public double PreviewSeconds = 20;
@@ -380,6 +392,8 @@ internal sealed class Opt
           --volume 0..1        level of the synthesised crackle, or of --audio-file (default 0.8)
           --sound-preview F.wav  only write the synthesised crackle as a WAV file (20 s, or --preview-seconds N), to listen to it
           --size WxH           output size (default 1920x1080; the picture is scaled and cropped to fill it)
+          --fps N              output frame rate. Default: the clip's own rate, at most 60 fps for 1080p or smaller
+                               (portrait 1080x1920 too) and at most 30 fps for bigger sizes
           --crf N              H.264 quality, lower = better and bigger (default 18)
           --maxrate RATE       peak bitrate (default 10M)
           --preset NAME        x264 preset: veryfast ... slow ... veryslow (default slow)
@@ -435,6 +449,14 @@ internal sealed class Opt
                     var p = Next().ToLowerInvariant().Split('x');
                     o.Width = int.Parse(p[0], inv);
                     o.Height = int.Parse(p[1], inv);
+                    break;
+                case "--fps":
+                    o.Fps = double.Parse(Next(), inv);
+                    if (o.Fps <= 0)
+                    {
+                        throw new ArgumentException("--fps must be a positive number, such as 30 or 60.");
+                    }
+
                     break;
                 case "--crf":
                     o.Crf = int.Parse(Next(), inv);
