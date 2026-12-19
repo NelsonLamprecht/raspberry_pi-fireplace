@@ -211,3 +211,120 @@ public class BootPartitionTests : IDisposable
         Assert.Equal("console=tty1 root=PARTUUID=abc rootwait quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0\n", cmdline);
     }
 }
+
+public class ExpandedImageTests
+{
+    private const int Sector = 512;
+
+    /// <summary>A tiny image: MBR, 1 MiB gap, a FAT32 boot partition of 4096 sectors, then a "root" partition of recognisable bytes.</summary>
+    private static byte[] BuildImage(out int bootStart, out int bootSize, out int rootStart, out int rootSize)
+    {
+        bootStart = 2048;
+        bootSize = 4096;
+        rootStart = bootStart + bootSize;
+        rootSize = 1024;
+        var image = new byte[(rootStart + rootSize) * Sector];
+
+        image[510] = 0x55;
+        image[511] = 0xAA;
+        WriteEntry(image, 0, 0x0C, bootStart, bootSize);
+        WriteEntry(image, 1, 0x83, rootStart, rootSize);
+
+        // FAT32 boot sector: 512-byte sectors, 1 sector per cluster, 32 reserved, 2 FATs of 32 sectors each.
+        var b = bootStart * Sector;
+        BitConverter.GetBytes((ushort)Sector).CopyTo(image, b + 11);
+        image[b + 13] = 1;
+        BitConverter.GetBytes((ushort)32).CopyTo(image, b + 14);
+        image[b + 16] = 2;
+        BitConverter.GetBytes((uint)bootSize).CopyTo(image, b + 32);
+        BitConverter.GetBytes((uint)32).CopyTo(image, b + 36);
+        BitConverter.GetBytes((ushort)1).CopyTo(image, b + 48);
+        BitConverter.GetBytes((ushort)6).CopyTo(image, b + 50);
+        "FAT32   "u8.CopyTo(image.AsSpan(b + 82));
+
+        // Marker bytes in the FAT and the data area, to prove they survive the move.
+        var fat = b + (32 * Sector);
+        image[fat] = 0xF8;
+        image[fat + 8] = 0x77;
+        var data = b + ((32 + 64) * Sector);
+        for (var i = 0; i < 100; i++)
+        {
+            image[data + i] = (byte)(i + 1);
+        }
+
+        for (var i = 0; i < rootSize * Sector; i++)
+        {
+            image[(rootStart * Sector) + i] = (byte)(i % 251);
+        }
+
+        return image;
+    }
+
+    private static void WriteEntry(byte[] image, int index, byte type, int start, int size)
+    {
+        var at = 446 + (16 * index);
+        image[at + 4] = type;
+        BitConverter.GetBytes((uint)start).CopyTo(image, at + 8);
+        BitConverter.GetBytes((uint)size).CopyTo(image, at + 12);
+    }
+
+    [Fact]
+    public void BootPartitionGrowsAndTheRootPartitionMovesUp()
+    {
+        var image = BuildImage(out var bootStart, out var bootSize, out var rootStart, out var rootSize);
+        using var expanded = new ExpandedImage(new MemoryStream(image), 8192L * Sector);
+        var output = new MemoryStream();
+        expanded.CopyTo(output);
+        var result = output.ToArray();
+
+        // 8192 sectors wanted, rounded to a MiB: the boot partition gains 4096 sectors.
+        Assert.Equal(4096L * Sector, expanded.AddedBytes);
+        Assert.Equal(image.Length + expanded.AddedBytes, result.Length);
+
+        // Partition table.
+        Assert.Equal(8192u, BitConverter.ToUInt32(result, 446 + 12));
+        Assert.Equal((uint)(rootStart + 4096), BitConverter.ToUInt32(result, 446 + 16 + 8));
+        Assert.Equal((uint)rootSize, BitConverter.ToUInt32(result, 446 + 16 + 12));
+
+        // Boot sector: new total, and a FAT big enough for ~8160 clusters (+2 entries) at 128 entries a sector.
+        var b = bootStart * Sector;
+        Assert.Equal(8192u, BitConverter.ToUInt32(result, b + 32));
+        var fatSize = BitConverter.ToUInt32(result, b + 36);
+        Assert.True(fatSize * 128 >= 8192 - 32 - (2 * fatSize) + 2);
+        Assert.Equal(result.Skip(b).Take(Sector), result.Skip(b + (6 * Sector)).Take(Sector));
+
+        // FAT 1 and FAT 2 both keep their old entries, with the new ones free.
+        foreach (var n in new[] { 0, 1 })
+        {
+            var fat = b + ((int)(32 + (n * fatSize)) * Sector);
+            Assert.Equal(0xF8, result[fat]);
+            Assert.Equal(0x77, result[fat + 8]);
+            Assert.All(result.Skip(fat + 1000).Take((int)(fatSize * Sector) - 1000), x => Assert.Equal(0, x));
+        }
+
+        // Data area: the old bytes sit at the start of the new one, the rest is empty.
+        var data = b + ((int)(32 + (2 * fatSize)) * Sector);
+        Assert.Equal(Enumerable.Range(1, 100).Select(i => (byte)i), result.Skip(data).Take(100));
+        Assert.All(result.Skip(data + ((bootSize - 96) * Sector)).Take((int)(8192 - 32 - (2 * fatSize) - (bootSize - 96)) * Sector), x => Assert.Equal(0, x));
+
+        // Root partition: same bytes, new place.
+        var oldRoot = image.Skip(rootStart * Sector).Take(rootSize * Sector);
+        var newRoot = result.Skip((rootStart + 4096) * Sector).Take(rootSize * Sector);
+        Assert.Equal(oldRoot, newRoot);
+
+        // The hash is of the image as read, not as written.
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(image)), expanded.SourceSha256);
+    }
+
+    [Fact]
+    public void AnImageThatAlreadyFitsComesThroughUnchanged()
+    {
+        var image = BuildImage(out _, out _, out _, out _);
+        using var expanded = new ExpandedImage(new MemoryStream(image), 1000);
+        var output = new MemoryStream();
+        expanded.CopyTo(output);
+
+        Assert.Equal(0, expanded.AddedBytes);
+        Assert.Equal(image, output.ToArray());
+    }
+}

@@ -48,6 +48,9 @@ public sealed class ImagerJob(ImagerSettings settings)
         }
     }
 
+    /// <summary>Room kept on the boot partition beyond the player files: the OS's own boot files (about 70 MB) plus a margin.</summary>
+    private const long BootHeadroomBytes = 200L * 1024 * 1024;
+
     /// <summary>Erases <paramref name="chosen"/>, writes the OS, checks it and adds the player and first-boot files.</summary>
     public void WriteCard(DiskInfo chosen, CardAnswers answers, CancellationToken cancel)
     {
@@ -64,19 +67,30 @@ public sealed class ImagerJob(ImagerSettings settings)
 
         // Look again right before erasing: the card may have been swapped since it was picked.
         var disk = platform.Refresh(chosen, Settings);
-        if (Image.ExtractSize > disk.SizeBytes)
-        {
-            throw new InvalidOperationException($"The image needs {Image.ExtractSize / 1e9:0.0} GB but the card is {disk.SizeBytes / 1e9:0.0} GB.");
-        }
 
         string sha;
         long length;
+        string sourceSha;
         using (var source = OsImage.OpenUncompressed(Image))
+        using (var layout = new ExpandedImage(source, Payload.TotalBytes() + BootHeadroomBytes))
         {
-            (sha, length) = platform.Write(disk, source, Image.ExtractSize, cancel);
+            // The stock boot partition (about 512 MB) is too small for the video, so it is made bigger on the way.
+            if (layout.AddedBytes > 0)
+            {
+                Report.Message($"Enlarging the boot partition by {layout.AddedBytes / 1_048_576} MiB to fit the player files.");
+            }
+
+            var imageBytes = Image.ExtractSize == 0 ? 0 : Image.ExtractSize + layout.AddedBytes;
+            if (imageBytes > disk.SizeBytes)
+            {
+                throw new InvalidOperationException($"The image needs {imageBytes / 1e9:0.0} GB but the card is {disk.SizeBytes / 1e9:0.0} GB.");
+            }
+
+            (sha, length) = platform.Write(disk, layout, imageBytes, cancel);
+            sourceSha = layout.SourceSha256;
         }
 
-        if (Image.ExtractSha256 is not null && sha != Image.ExtractSha256)
+        if (Image.ExtractSha256 is not null && sourceSha != Image.ExtractSha256)
         {
             throw new InvalidDataException("The image decompressed to different bytes than Raspberry Pi published. Delete the cached image and try again.");
         }
