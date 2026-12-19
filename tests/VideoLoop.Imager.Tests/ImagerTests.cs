@@ -203,6 +203,14 @@ public class BootPartitionTests : IDisposable
         Assert.Contains("/boot/firmware/videoloop/firstboot.sh", userData);
         Assert.Contains("userconfig.service", userData);
 
+        // The wizard is skipped with a runtime drop-in (shows as "skipped"), not cancelled with
+        // "mask --now" (which printed a red FAILED line on the console).
+        Assert.Contains("bootcmd:\n  - |\n    mkdir -p /run/systemd/system/userconfig.service.d\n", userData);
+        Assert.Contains("printf '[Unit]\\nConditionPathExists=/nonexistent-videoloop-skip\\n' > /run/systemd/system/userconfig.service.d/videoloop-skip.conf", userData);
+        Assert.Contains("ConditionPathExists=", userData);
+        Assert.Contains("    systemctl daemon-reload || true\n", userData);
+        Assert.DoesNotContain("mask --now", userData);
+
         var network = File.ReadAllText(Path.Combine(root, "network-config"));
         Assert.Contains("\"Home\":", network);
         Assert.DoesNotContain("password1", network);

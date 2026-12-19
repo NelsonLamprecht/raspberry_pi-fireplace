@@ -68,11 +68,21 @@ public static class CloudInit
         y.AppendLine($"enable_ssh: {Bool(s.EnableSsh)}");
         y.AppendLine($"ssh_pwauth: {Bool(s.SshPasswordLogin && a.PasswordHash is not null)}");
 
-        // Mask Raspberry Pi OS's legacy first-boot user wizard (userconfig.service): our user-data already
-        // creates the account, so the wizard would only prompt on tty1. bootcmd runs early on every boot and
-        // masking is idempotent; "|| true" keeps boot going if the unit is absent.
+        // Keep Raspberry Pi OS's legacy first-boot user wizard (userconfig.service) from running: our
+        // user-data already creates the account, so the wizard has nothing to do and would only prompt on
+        // tty1. By the time bootcmd runs, systemd has already queued the wizard's start job (it is ordered
+        // After=cloud-config.service). "systemctl mask --now" cancelled that job, and systemd printed a red
+        // "[FAILED] Failed to start userconfig.service" on the console. Instead we add a runtime drop-in with
+        // a Condition that can never be true and reload systemd: a failed Condition shows as "skipped", not
+        // FAILED. /run is tmpfs, so the drop-in lasts only this boot; firstboot.sh masks the unit for later
+        // boots. A block scalar list item is handed to sh by cloud-init. The printf format keeps a literal
+        // backslash-n (written as \\n here) so the shell's printf turns it into newlines. "|| true" keeps
+        // boot going if the reload fails.
         y.AppendLine("bootcmd:");
-        y.AppendLine("  - [ sh, -c, \"systemctl mask --now userconfig.service || true\" ]");
+        y.AppendLine("  - |");
+        y.AppendLine("    mkdir -p /run/systemd/system/userconfig.service.d");
+        y.AppendLine("    printf '[Unit]\\nConditionPathExists=/nonexistent-videoloop-skip\\n' > /run/systemd/system/userconfig.service.d/videoloop-skip.conf");
+        y.AppendLine("    systemctl daemon-reload || true");
 
         if (s.AutoUpdates)
         {
