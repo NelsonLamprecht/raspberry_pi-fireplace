@@ -141,6 +141,8 @@ public sealed class PackageIndex
     /// <summary>Adds one repository's Packages file: paragraphs of "Field: value" lines separated by blank lines.</summary>
     public void Add(string repository, string packagesText)
     {
+        // Repository indexes use "\n", but accept "\r\n" too (a file saved or checked out on Windows).
+        packagesText = packagesText.Replace("\r\n", "\n");
         foreach (var paragraph in packagesText.Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
         {
             var fields = ParseParagraph(paragraph);
