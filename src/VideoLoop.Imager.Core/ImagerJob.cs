@@ -150,7 +150,23 @@ public sealed class ImagerJob(ImagerSettings settings)
 
     public string SuggestHostname(int cardNumber)
     {
-        return Settings.HostnamePattern.Replace("{n}", cardNumber.ToString());
+        return ExpandHostname(Settings.HostnamePattern, cardNumber);
+    }
+
+    /// <summary>
+    /// Expands a hostname pattern: {n} becomes the card number, each {rand} becomes 4 random characters from a-z0-9.
+    /// </summary>
+    public static string ExpandHostname(string pattern, int cardNumber)
+    {
+        const string alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+        var result = pattern.Replace("{n}", cardNumber.ToString());
+        while (result.Contains("{rand}", StringComparison.Ordinal))
+        {
+            var index = result.IndexOf("{rand}", StringComparison.Ordinal);
+            var random = System.Security.Cryptography.RandomNumberGenerator.GetString(alphabet, 4);
+            result = string.Concat(result.AsSpan(0, index), random, result.AsSpan(index + 6));
+        }
+        return result;
     }
 
     private Payload BuildPayload()

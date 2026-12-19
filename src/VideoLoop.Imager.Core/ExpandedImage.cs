@@ -110,7 +110,10 @@ public sealed class ExpandedImage : Stream
             newBootSector.CopyTo(reservedArea.AsSpan(backup * Sector));
         }
 
-        // Free-cluster counts are now wrong; 0xFFFFFFFF means "unknown, count them", which every OS does.
+        // The free-cluster count grows with the new clusters. Keep it exact, not "unknown" (0xFFFFFFFF): when
+        // Windows mounts a volume whose count is unknown it rewrites it, which would change the card right
+        // after it was written and make the read-back check fail.
+        var addedClusters = (uint)((newData / perCluster) - (oldData / perCluster));
         foreach (var sector in new[] { fsInfo, backup + 1 })
         {
             if (sector > 0 && sector < reserved)
@@ -118,8 +121,11 @@ public sealed class ExpandedImage : Stream
                 var info = reservedArea.AsSpan(sector * Sector, Sector);
                 if (BinaryPrimitives.ReadUInt32LittleEndian(info) == 0x41615252 && BinaryPrimitives.ReadUInt32LittleEndian(info[484..]) == 0x61417272)
                 {
-                    BinaryPrimitives.WriteUInt32LittleEndian(info[488..], 0xFFFFFFFF);
-                    BinaryPrimitives.WriteUInt32LittleEndian(info[492..], 0xFFFFFFFF);
+                    var free = BinaryPrimitives.ReadUInt32LittleEndian(info[488..]);
+                    if (free != 0xFFFFFFFF)
+                    {
+                        BinaryPrimitives.WriteUInt32LittleEndian(info[488..], free + addedClusters);
+                    }
                 }
             }
         }

@@ -201,6 +201,7 @@ public class BootPartitionTests : IDisposable
         Assert.Contains("lock_passwd: true", userData);
         Assert.Contains("- \"ssh-ed25519 AAAAkey me@pc\"", userData);
         Assert.Contains("/boot/firmware/videoloop/firstboot.sh", userData);
+        Assert.Contains("userconfig.service", userData);
 
         var network = File.ReadAllText(Path.Combine(root, "network-config"));
         Assert.Contains("\"Home\":", network);
@@ -326,5 +327,24 @@ public class ExpandedImageTests
 
         Assert.Equal(0, expanded.AddedBytes);
         Assert.Equal(image, output.ToArray());
+    }
+
+    [Fact]
+    public void RandomHostnameTokenGivesFourLowercaseAlphanumerics()
+    {
+        var name = VideoLoop.Imager.ImagerJob.ExpandHostname("videoloop-{rand}", 1);
+        Assert.Matches("^videoloop-[a-z0-9]{4}$", name);
+        Assert.True(VideoLoop.Imager.ImagerJob.IsValidHostname(name));
+
+        var distinct = Enumerable.Range(0, 20)
+            .Select(_ => VideoLoop.Imager.ImagerJob.ExpandHostname("videoloop-{rand}", 1))
+            .Distinct().Count();
+        Assert.True(distinct > 1);
+    }
+
+    [Fact]
+    public void CardNumberTokenStillWorks()
+    {
+        Assert.Equal("box-7", VideoLoop.Imager.ImagerJob.ExpandHostname("box-{n}", 7));
     }
 }

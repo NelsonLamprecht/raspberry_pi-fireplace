@@ -44,10 +44,10 @@ public sealed class ImagerSettings
     // ---------------------------------------------------------------- identity
 
     /// <summary>
-    /// Hostname pattern. {n} becomes the card number, so "videoloop-{n}" gives videoloop-1, videoloop-2, ...
-    /// The imager suggests the next number for each card and lets you change it.
+    /// Hostname pattern. {rand} becomes 4 random letters/digits (videoloop-k3x9) and {n} becomes the card number
+    /// ("box-{n}" gives box-1, box-2, ...). A new name is suggested for every card; you can still type your own.
     /// </summary>
-    public string HostnamePattern { get; set; } = "videoloop-{n}";
+    public string HostnamePattern { get; set; } = "videoloop-{rand}";
 
     /// <summary>The login account created on first boot (the player itself runs as its own "videoloop" user).</summary>
     public string UserName { get; set; } = "pi";

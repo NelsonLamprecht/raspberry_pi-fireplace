@@ -68,6 +68,12 @@ public static class CloudInit
         y.AppendLine($"enable_ssh: {Bool(s.EnableSsh)}");
         y.AppendLine($"ssh_pwauth: {Bool(s.SshPasswordLogin && a.PasswordHash is not null)}");
 
+        // Mask Raspberry Pi OS's legacy first-boot user wizard (userconfig.service): our user-data already
+        // creates the account, so the wizard would only prompt on tty1. bootcmd runs early on every boot and
+        // masking is idempotent; "|| true" keeps boot going if the unit is absent.
+        y.AppendLine("bootcmd:");
+        y.AppendLine("  - [ sh, -c, \"systemctl mask --now userconfig.service || true\" ]");
+
         if (s.AutoUpdates)
         {
             // Only offered when the Pi has network. Security updates install by themselves overnight.

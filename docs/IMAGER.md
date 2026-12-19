@@ -66,7 +66,7 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | `ImagePath` | empty | Local image instead of downloading |
 | `BundlePackages` | true | Put mpv on the card for an offline first boot |
 | `VerifyAfterWrite` | true | Read the card back after writing |
-| `HostnamePattern` | `videoloop-{n}` | `{n}` counts up per card |
+| `HostnamePattern` | `videoloop-{rand}` | `{rand}` = 4 random letters/digits, `{n}` = card counter |
 | `UserName` | `pi` | The log-in account |
 | `AskForPassword` | false | Also set a password (otherwise SSH key only) |
 | `EnableSsh` / `SshPublicKeyFiles` | true / `~/.ssh/id_ed25519.pub`, `~/.ssh/id_rsa.pub` | SSH server and the keys allowed in |

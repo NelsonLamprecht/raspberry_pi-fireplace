@@ -58,7 +58,7 @@ public partial class MainWindow : Window
         ImageBox.Text = settings.ImagePath;
         BundleBox.IsChecked = settings.BundlePackages;
         VerifyBox.IsChecked = settings.VerifyAfterWrite;
-        HostBox.Text = settings.HostnamePattern.Replace("{n}", cardNumber.ToString());
+        HostBox.Text = ImagerJob.ExpandHostname(settings.HostnamePattern, cardNumber);
         UserBox.Text = settings.UserName;
         KeyBox.Text = settings.SshPublicKeyFiles.FirstOrDefault() ?? "";
         SshBox.IsChecked = settings.EnableSsh;
@@ -171,7 +171,7 @@ public partial class MainWindow : Window
             });
 
             cardNumber++;
-            HostBox.Text = settings.HostnamePattern.Replace("{n}", cardNumber.ToString());
+            HostBox.Text = ImagerJob.ExpandHostname(settings.HostnamePattern, cardNumber);
             Log("Insert the next card and press Refresh to write another.");
         }
         catch (Exception ex)

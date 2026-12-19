@@ -10,6 +10,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec > >(tee -a /var/log/videoloop-firstboot.log) 2>&1
 echo "Video Loop first boot: $(date)"
 
+# Belt and braces: keep the legacy first-boot user wizard off on later boots (headless, no keyboard).
+systemctl mask userconfig.service || true
+
 if compgen -G "$HERE/debs/*.deb" >/dev/null; then
   # Install from the bundled files only. --no-download makes apt fail loudly instead of silently trying
   # the network if anything were missing; apt still works out the right install order.
