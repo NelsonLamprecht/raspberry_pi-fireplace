@@ -96,7 +96,7 @@ public sealed class ImagerSettings
     /// <summary>Which micro-HDMI socket the TV is on: 0 is the one next to the USB-C power socket, 1 the other.</summary>
     public int HdmiPort { get; set; } = 0;
 
-    /// <summary>Send the crackle to the TV over HDMI. False plays the video silently.</summary>
+    /// <summary>Send the video's sound to the TV over HDMI. False plays the video silently.</summary>
     public bool Audio { get; set; } = true;
 
     /// <summary>mpv volume, 0 to 100 (mpv allows up to 130, which distorts on most TVs).</summary>
