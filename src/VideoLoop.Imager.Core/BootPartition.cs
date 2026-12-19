@@ -66,7 +66,7 @@ public static class BootPartition
     }
 
     /// <summary>
-    /// The host's own appsettings.json from the publish folder, with the player settings from imager.json
+    /// The host's own appsettings.json from src/VideoLoop.Host, with the player settings from imager.json
     /// laid over it, so every other setting keeps its tested default.
     /// </summary>
     private static string AppSettings(string hostAppSettings, ImagerSettings s)
@@ -169,7 +169,7 @@ public static class BootPartition
 
 /// <summary>The files that go into the "videoloop" folder on the boot partition.</summary>
 /// <param name="Files">Source file and the name it gets on the card: host program, video, scripts, service file.</param>
-/// <param name="HostAppSettings">The published appsettings.json the card's copy is based on.</param>
+/// <param name="HostAppSettings">The host's appsettings.json (src/VideoLoop.Host) the card's copy is based on.</param>
 /// <param name="DebFolder">Folder of .deb files for the offline install, or null to use apt on first boot.</param>
 public sealed record Payload(IReadOnlyList<(string Source, string Name)> Files, string HostAppSettings, string? DebFolder)
 {

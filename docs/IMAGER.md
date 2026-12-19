@@ -8,7 +8,7 @@ It runs on **Windows, macOS and Linux**, as a window (`VideoLoopImager`) or on t
 
 ## Before the first run
 
-1. Build the Pi player once: `.\deploy\publish.ps1` on Windows or `./deploy/publish.sh` elsewhere. This makes `artifacts/pi`.
+1. Build the Pi player once: `.\deploy\publish.ps1` on Windows or `./deploy/publish.sh` elsewhere. This makes `artifacts/pi`. Only the program `VideoLoopHost` is taken from there; the scripts (`install.sh`, `firstboot.sh`, `videoloop.service`) come from `deploy/` and `appsettings.json` from `src/VideoLoop.Host`, so they are always current. The imager warns if the host's source is newer than the build.
 2. Have the video ready (for example `video.mkv` made by `VideoLoop.Prep`). Any format mpv plays works.
 3. Have an SSH key if you want to log in to the Pis: `ssh-keygen -t ed25519` makes `~/.ssh/id_ed25519.pub`.
 
@@ -62,7 +62,7 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `VideoPath` | `video.mkv` | The video to loop |
-| `PublishFolder` | `artifacts/pi` | Output of the publish script |
+| `PublishFolder` | `artifacts/pi` | Output of the publish script (only `VideoLoopHost` is used) |
 | `ImagePath` | empty | Local image instead of downloading |
 | `BundlePackages` | true | Put mpv on the card for an offline first boot |
 | `VerifyAfterWrite` | true | Read the card back after writing |

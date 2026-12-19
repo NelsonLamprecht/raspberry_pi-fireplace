@@ -33,7 +33,7 @@ public sealed class ImagerSettings
     // ---------------------------------------------------------------- what goes on the card
 
     /// <summary>
-    /// The folder made by deploy\publish.ps1 (VideoLoopHost, install.sh, videoloop.service, asound.conf, appsettings.json).
+    /// The folder made by deploy\publish.ps1. Only the built VideoLoopHost is taken from it; the scripts come from deploy/.
     /// Relative paths are taken from the repository root, found by walking up from the current folder.
     /// </summary>
     public string PublishFolder { get; set; } = "artifacts/pi";

@@ -9,8 +9,18 @@ public sealed class ImagerJob(ImagerSettings settings)
     /// <summary>The solution file marks the repository root, which relative paths in the settings start from.</summary>
     private const string SolutionFile = "VideoLoop.slnx";
 
-    /// <summary>Files from the publish folder the Pi cannot do without.</summary>
-    private static readonly string[] RequiredPublishFiles = ["VideoLoopHost", "install.sh", "videoloop.service", "asound.conf"];
+    /// <summary>
+    /// Files taken from the publish folder. Only the built program: everything else in that folder is a copy of
+    /// a source file, and a copy that is days old silently puts old scripts on the card (it happened: a stale
+    /// firstboot.sh looked for loop.mp4 after the video had been renamed video.mkv, so nothing was installed).
+    /// </summary>
+    private static readonly string[] RequiredPublishFiles = ["VideoLoopHost"];
+
+    /// <summary>
+    /// Scripts copied straight from the repository's deploy/ folder. They are source files, not build output,
+    /// so the repository's copy is always the current one.
+    /// </summary>
+    private static readonly string[] RequiredDeployFiles = ["install.sh", "videoloop.service", "firstboot.sh"];
 
     /// <summary>Name the video gets on the card; install.sh installs it as /opt/videoloop/video.mkv.</summary>
     private const string VideoNameOnCard = "video.mkv";
@@ -173,7 +183,11 @@ public sealed class ImagerJob(ImagerSettings settings)
     {
         var root = FindRepositoryRoot();
         var publish = Path.GetFullPath(Settings.PublishFolder, root);
+        var deploy = Path.Combine(root, "deploy");
+        var hostSource = Path.Combine(root, "src", "VideoLoop.Host");
         var video = Path.GetFullPath(Settings.VideoPath, root);
+
+        // The built program is the one thing that has to come from the publish folder.
         foreach (var name in RequiredPublishFiles)
         {
             if (!File.Exists(Path.Combine(publish, name)))
@@ -182,37 +196,72 @@ public sealed class ImagerJob(ImagerSettings settings)
             }
         }
 
+        // The scripts always come from deploy/, never from the publish folder, so an old build cannot
+        // put old scripts on the card.
+        foreach (var name in RequiredDeployFiles)
+        {
+            var path = Path.Combine(deploy, name);
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException($"{name} is missing from the repository: {path}", path);
+            }
+        }
+
+        // publish only copies appsettings.json verbatim, so the source copy is the same file without the risk
+        // of being out of date.
+        var appSettings = Path.Combine(hostSource, "appsettings.json");
+        if (!File.Exists(appSettings))
+        {
+            throw new FileNotFoundException($"appsettings.json is missing from the repository: {appSettings}", appSettings);
+        }
+
         if (!File.Exists(video))
         {
             throw new FileNotFoundException($"Video not found: {video}");
         }
 
-        // firstboot.sh is copied by the publish scripts; fall back to the repository's copy.
-        var firstBoot = Path.Combine(publish, "firstboot.sh");
-        if (!File.Exists(firstBoot))
-        {
-            firstBoot = Path.Combine(root, "deploy", "firstboot.sh");
-        }
+        WarnIfPublishIsStale(publish, hostSource);
 
-        if (!File.Exists(firstBoot))
-        {
-            throw new FileNotFoundException("firstboot.sh not found in the publish folder or deploy/.");
-        }
-
-        var appSettings = Path.Combine(publish, "appsettings.json");
-        if (!File.Exists(appSettings))
-        {
-            appSettings = Path.Combine(root, "src", "VideoLoop.Host", "appsettings.json");
-        }
-
-        // asound.conf and appsettings.json are generated from the settings, so only the rest is copied.
+        // asound.conf is generated from the settings and appsettings.json is rewritten from them, so neither
+        // is in this list.
         var files = RequiredPublishFiles
-            .Where(n => n != "asound.conf")
             .Select(n => (Path.Combine(publish, n), n))
-            .Append((firstBoot, "firstboot.sh"))
+            .Concat(RequiredDeployFiles.Select(n => (Path.Combine(deploy, n), n)))
             .Append((video, VideoNameOnCard))
             .ToList();
         return new Payload(files, appSettings, null);
+    }
+
+    /// <summary>
+    /// Warns when the host's source changed after the Pi program was last built. The program still comes from
+    /// the publish folder, so a forgotten rebuild would put old player code on the card. Only a warning: the
+    /// timestamps can be wrong (a fresh checkout touches every file) and the old build may be what is wanted.
+    /// </summary>
+    private static void WarnIfPublishIsStale(string publish, string hostSource)
+    {
+        if (!Directory.Exists(hostSource))
+        {
+            return;
+        }
+
+        var built = File.GetLastWriteTimeUtc(Path.Combine(publish, "VideoLoopHost"));
+        var extensions = new[] { ".cs", ".csproj", ".json" };
+
+        // bin/ and obj/ hold build output, which is always newer than the last publish and says nothing.
+        var newer = Directory.EnumerateFiles(hostSource, "*", SearchOption.AllDirectories)
+            .Where(f => extensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+            .Where(f => !IsUnderBuildOutput(Path.GetRelativePath(hostSource, f)))
+            .FirstOrDefault(f => File.GetLastWriteTimeUtc(f) > built);
+        if (newer is not null)
+        {
+            Report.Warning($"The Pi program in {publish} is older than its source ({Path.GetFileName(newer)} changed since). Run deploy/publish.ps1 (or publish.sh) again.");
+        }
+    }
+
+    private static bool IsUnderBuildOutput(string relativePath)
+    {
+        var first = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+        return first.Equals("bin", StringComparison.OrdinalIgnoreCase) || first.Equals("obj", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string FindRepositoryRoot()
