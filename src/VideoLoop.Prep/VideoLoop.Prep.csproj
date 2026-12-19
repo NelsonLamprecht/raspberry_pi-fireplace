@@ -13,4 +13,9 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Lets the tests reach the internal progress parser (FfmpegProgress) without making it public. -->
+    <InternalsVisibleTo Include="VideoLoop.Prep.Tests" />
+  </ItemGroup>
+
 </Project>

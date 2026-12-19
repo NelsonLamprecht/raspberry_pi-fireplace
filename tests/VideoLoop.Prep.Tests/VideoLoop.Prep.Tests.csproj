@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Checks for the parts of the video preparation tool that can be tested without ffmpeg: reading
+       ffmpeg's "-progress" report and the progress line built from it. Run: dotnet test -->
+  <PropertyGroup>
+    <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
+    <TargetFramework>$(VideoLoopTfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/VideoLoop.Prep/VideoLoop.Prep.csproj" />
+  </ItemGroup>
+
+</Project>

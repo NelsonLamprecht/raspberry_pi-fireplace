@@ -133,7 +133,12 @@ internal static class Program
                 audioMap = "1:a";
             }
 
-            var args2 = new List<string> { "-hide_banner", "-loglevel", "error", "-stats", "-y" };
+            // "-progress pipe:1" makes ffmpeg write a machine-readable progress report (key=value lines) to its
+            // stdout (pipe:1 = file descriptor 1), which FfmpegProgress turns into the progress line. "-nostats"
+            // turns off the human-readable status line ffmpeg would otherwise keep rewriting on stderr; it is not
+            // needed any more, and stderr then holds only real errors (thanks to "-loglevel error") for the
+            // failure message below.
+            var args2 = new List<string> { "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y" };
             args2.AddRange(inputs);
             args2.Add("-filter_complex");
             args2.Add(string.Join(";", filters));
@@ -157,7 +162,20 @@ internal static class Program
             });
 
             Console.WriteLine("Encoding (this can take a few minutes)...");
-            if (!Run(o.Ffmpeg, args2, out string err))
+
+            // Everything is encoded in a single ffmpeg run (picture and sound together), so there is one
+            // progress line. 100 % is the length of the finished loop, because ffmpeg reports output time.
+            var progress = new FfmpegProgress(outSeconds);
+            var display = new EncodeProgressDisplay(progress, Console.Out, interactive: !Console.IsOutputRedirected);
+            bool encoded = Run(o.Ffmpeg, args2, out string err, line =>
+            {
+                if (progress.Feed(line))
+                {
+                    display.Update();
+                }
+            });
+            display.Finish(encoded);
+            if (!encoded)
             {
                 Console.Error.WriteLine("ffmpeg failed:\n" + err);
                 return 1;
@@ -203,10 +221,14 @@ internal static class Program
             "[ahead][amixed]concat=n=2:v=0:a=1[aout]";
     }
 
-    /// <summary>Run a program, wait for it and collect what it printed on stderr. Returns true if it exited with code 0.</summary>
-    internal static bool Run(string exe, IEnumerable<string> args, out string stderr)
+    /// <summary>
+    /// Run a program, wait for it and collect what it printed on stderr. Returns true if it exited with code 0.
+    /// If <paramref name="onStdoutLine"/> is given, the program's stdout is read line by line while it runs and
+    /// every line is passed to it (used for ffmpeg's "-progress pipe:1" report); otherwise stdout is left alone.
+    /// </summary>
+    internal static bool Run(string exe, IEnumerable<string> args, out string stderr, Action<string>? onStdoutLine = null)
     {
-        var psi = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = false };
+        var psi = new ProcessStartInfo(exe) { UseShellExecute = false, RedirectStandardError = true, RedirectStandardOutput = onStdoutLine != null };
         foreach (string a in args)
         {
             psi.ArgumentList.Add(a);
@@ -215,8 +237,22 @@ internal static class Program
         try
         {
             using var p = Process.Start(psi)!;
-            stderr = p.StandardError.ReadToEnd();
+
+            // stderr is drained in the background while stdout is read here. Both are pipes with a small buffer
+            // (a few KB to 64 KB depending on the OS); if one of them were left unread while the other is being
+            // waited on, ffmpeg would block on a full pipe and the two programs would wait for each other forever.
+            Task<string> stderrTask = p.StandardError.ReadToEndAsync();
+            if (onStdoutLine != null)
+            {
+                string? line;
+                while ((line = p.StandardOutput.ReadLine()) != null)
+                {
+                    onStdoutLine(line);
+                }
+            }
+
             p.WaitForExit();
+            stderr = stderrTask.Result;
             return p.ExitCode == 0;
         }
         catch (Exception e)
