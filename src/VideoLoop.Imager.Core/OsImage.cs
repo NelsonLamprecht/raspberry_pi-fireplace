@@ -12,13 +12,18 @@ namespace VideoLoop.Imager;
 /// <param name="ExtractSha256">SHA-256 of the uncompressed image, when known, checked while writing.</param>
 /// <param name="ReleaseDate">Release date as published, for display.</param>
 /// <param name="InitFormat">How the image configures itself on first boot. "cloudinit-rpi" for Trixie.</param>
+/// <param name="DownloadUrl">
+/// Where the image was downloaded from, or null for a local file. Raspberry Pi publishes the image's package list
+/// next to it, so this is how the package list is found.
+/// </param>
 public sealed record OsImageInfo(
     string Name,
     string CompressedPath,
     long ExtractSize,
     string? ExtractSha256,
     string ReleaseDate,
-    string InitFormat);
+    string InitFormat,
+    string? DownloadUrl = null);
 
 /// <summary>
 /// Finds and downloads Raspberry Pi OS Lite 64-bit. It reads the same catalogue that the official
@@ -83,7 +88,8 @@ public static class OsImage
             entry.ExtractSize,
             entry.ExtractSha256,
             entry.ReleaseDate ?? "",
-            entry.InitFormat ?? "");
+            entry.InitFormat ?? "",
+            entry.Url);
     }
 
     /// <summary>Opens the image for reading, decompressing on the fly when it is an .xz.</summary>

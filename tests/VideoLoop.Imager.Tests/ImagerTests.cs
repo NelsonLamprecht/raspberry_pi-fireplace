@@ -149,6 +149,138 @@ public class ResolverTests
         index.Add("https://debian.example", "Package: mpv\nVersion: 1\nDepends: nothere\nFilename: a.deb\nSize: 1\nSHA256: 00\n");
         Assert.Throws<InvalidOperationException>(() => index.Resolve(["mpv"]));
     }
+
+    // A trimmed-down image: libc6 and systemd's libraries are installed at older versions than the repository
+    // has, and an "important" package (libasound2t64 is marked important here) is not installed at all.
+    private const string UpgradePackages = """
+        Package: player
+        Version: 1.0-1
+        Priority: optional
+        Depends: libc6 (>= 2.36), libsystemd0 (>= 257.9), libasound2t64
+        Filename: pool/main/p/player/player_1.0-1_arm64.deb
+        Size: 10
+        SHA256: 01
+
+        Package: libc6
+        Version: 2.41-12
+        Priority: required
+        Source: glibc
+        Filename: pool/main/g/glibc/libc6_2.41-12_arm64.deb
+        Size: 20
+        SHA256: 02
+
+        Package: libsystemd0
+        Version: 257.9-1
+        Priority: optional
+        Source: systemd
+        Depends: libc6 (>= 2.38)
+        Filename: pool/main/s/systemd/libsystemd0_257.9-1_arm64.deb
+        Size: 30
+        SHA256: 03
+
+        Package: systemd
+        Version: 257.9-1
+        Priority: important
+        Depends: libsystemd0 (= 257.9-1)
+        Filename: pool/main/s/systemd/systemd_257.9-1_arm64.deb
+        Size: 40
+        SHA256: 04
+
+        Package: libudev1
+        Version: 257.9-1
+        Priority: optional
+        Source: systemd (257.9-1)
+        Filename: pool/main/s/systemd/libudev1_257.9-1_arm64.deb
+        Size: 50
+        SHA256: 05
+
+        Package: libasound2t64
+        Version: 1.2.14-1
+        Priority: important
+        Source: alsa-lib
+        Filename: pool/main/a/alsa-lib/libasound2t64_1.2.14-1_arm64.deb
+        Size: 60
+        SHA256: 06
+        """;
+
+    private static readonly Dictionary<string, string> Installed = new()
+    {
+        ["libc6"] = "2.41-12",
+        ["libsystemd0"] = "257.8-1",
+        ["systemd"] = "257.8-1",
+
+        // Installed and already at the repository's version: an unrelated same-source sibling that needs nothing.
+        ["libudev1"] = "257.9-1",
+    };
+
+    private static List<string> ResolveUpgrade()
+    {
+        var index = new PackageIndex();
+        index.Add("https://debian.example", UpgradePackages);
+        return index.Resolve(["player"], Installed).Select(p => p.Name).ToList();
+    }
+
+    [Fact]
+    public void DependencySatisfiedByTheInstalledVersionIsNotBundled()
+    {
+        Assert.DoesNotContain("libc6", ResolveUpgrade());
+        Assert.DoesNotContain("libudev1", ResolveUpgrade());
+    }
+
+    [Fact]
+    public void DependencyNeedingANewerVersionIsBundledWithItsInstalledSameSourceSiblings()
+    {
+        var names = ResolveUpgrade();
+
+        Assert.Contains("libsystemd0", names);
+
+        // systemd is installed and "important", so the old heuristic skipped it, but it depends on exactly the
+        // libsystemd0 being installed and has to be upgraded with it.
+        Assert.Contains("systemd", names);
+    }
+
+    [Fact]
+    public void ImportantPackageThatIsNotInstalledIsBundled()
+    {
+        Assert.Equal(["libasound2t64", "libsystemd0", "player", "systemd"], ResolveUpgrade());
+    }
+}
+
+public class InstalledPackagesTests
+{
+    private const string Manifest = """
+        Desired=Unknown/Install/Remove/Purge/Hold
+        | Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
+        |/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
+        ||/ Name                 Version            Architecture Description
+        +++-====================-==================-============-=================================
+        ii  adduser              3.152              all          add and remove users and groups
+        ii  libc6:arm64          2.41-12+rpt1       arm64        GNU C Library: Shared libraries
+        rc  libold1:arm64        1.0-1              arm64        a removed library with config left
+        ii  systemd              257.8-1~deb13u2    arm64        system and service manager
+
+        """;
+
+    [Fact]
+    public void ParsesInstalledLinesStripsTheArchitectureAndSkipsEverythingElse()
+    {
+        var installed = InstalledPackages.Parse(Manifest);
+
+        Assert.Equal(3, installed.Count);
+        Assert.Equal("3.152", installed["adduser"]);
+        Assert.Equal("2.41-12+rpt1", installed["libc6"]);
+        Assert.Equal("257.8-1~deb13u2", installed["systemd"]);
+        Assert.False(installed.ContainsKey("libold1"));
+    }
+
+    [Fact]
+    public void LocalImageManifestIsLookedForBesideTheImage()
+    {
+        var folder = Path.Combine("cards", "images");
+        var candidates = InstalledPackages.LocalCandidates(Path.Combine(folder, "2025-12-04-raspios-trixie-arm64-lite.img.xz")).ToList();
+
+        Assert.Equal(Path.Combine(folder, "2025-12-04-raspios-trixie-arm64-lite.info"), candidates[0]);
+    }
 }
 
 public class BootPartitionTests : IDisposable

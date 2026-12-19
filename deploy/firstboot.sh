@@ -49,7 +49,11 @@ if compgen -G "$HERE/debs/*.deb" >/dev/null; then
   if ! apt-get install -y --no-install-recommends --no-download "$HERE"/debs/*.deb; then
     # A bundled package was missing or would not install. Try once more from the network, in case the
     # Pi has one; otherwise stop here so the log says exactly why the player is not there.
-    echo "The bundled packages did not install offline. Trying once more online..."
+    # First list what apt would still have to download (one "'URL' file size hash" line each), so the log
+    # shows which packages the bundle was missing. It needs no network; "|| true" because it is only a report.
+    echo "The bundled packages did not install offline. Packages apt would still need to download:"
+    apt-get install --print-uris -qq --no-install-recommends "$HERE"/debs/*.deb || true
+    echo "Trying once more online..."
     if ! { apt-get update && apt-get install -y --no-install-recommends mpv alsa-utils; }; then
       echo "ERROR: the bundled packages did not install and there is no network to download them." >&2
       exit 1
