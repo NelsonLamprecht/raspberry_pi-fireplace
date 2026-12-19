@@ -7,13 +7,16 @@ namespace VideoLoop.Prep;
 /// <summary>
 /// Prepares a video for the Raspberry Pi:
 ///
-///   1. ffprobe reads the clip: length, frame rate, size, and whether it has sound.
+///   1. ffprobe reads the clip: length, frame rate, size, codec, video bitrate, and whether it has sound.
 ///   2. ffmpeg makes it loop without a visible jump. The clip is "cross-dissolved" onto itself: its last F frames
 ///      are blended into its first F frames, and the result is the clip without those first F frames.
 ///      When the player jumps from the last frame back to the first, the picture continues smoothly.
-///   3. The picture is scaled and cropped to 1920x1080 and encoded as H.264 High profile level 4.2, which the
-///      Pi 4 can play (hardware-decoded when the player manages it, otherwise by its four CPU cores). The frame
-///      rate is kept up to 60 fps at 1080p or smaller (up to 30 fps above that); see FrameRate.
+///   3. The picture is scaled and cropped to 1920x1080 and encoded as H.264 High profile level 4.2 (the default),
+///      which the Pi 4 can play (hardware-decoded when the player manages it, otherwise by its four CPU cores), or
+///      with --codec hevc as HEVC Main profile level 4.1, which both the Pi 4 and the Pi 5 decode in hardware and
+///      which gives a smaller file at the same quality. The frame rate is kept up to 60 fps at 1080p or smaller (up
+///      to 30 fps above that); see FrameRate. The peak bitrate follows the source's own bitrate, at most 10 Mbit/s,
+///      so the result is not bigger than the clip it came from; see Bitrate.
 ///   4. Sound: the clip's own sound, if it has any, is looped with the same cross-fade so the loop point has no
 ///      click. A silent clip stays silent, and --audio none drops the sound on purpose.
 /// </summary>
@@ -70,8 +73,17 @@ internal static class Program
         // without sound is not an error: it simply produces a silent loop.
         string audioMode = o.Audio == "keep" && probe.HasAudio ? "keep" : "none";
 
-        Console.WriteLine($"Clip: {probe.Width}x{probe.Height}, {probe.Fps:F2} fps, {probe.Duration:F1} s, sound: {(probe.HasAudio ? "yes" : "no")}");
-        Console.WriteLine($"Making: {o.Width}x{o.Height}, {fps:F2} fps, {outSeconds:F1} s loop, sound: {audioMode}");
+        // Peak bitrate: the user's --maxrate, or the clip's own video bitrate (scaled down for a smaller output),
+        // between 1 and 10 Mbit/s (see Bitrate for the reasoning).
+        (long peak, string peakReason) = Bitrate.Choose(
+            probe.VideoBitrate, probe.Width, probe.Height, probe.Fps, o.Width, o.Height, fps, o.MaxRateGiven ? o.MaxRate : null);
+        string sourceRate = probe.VideoBitrate is long vb ? ", " + Bitrate.ToDisplay(vb) : "";
+        string outCodec = o.Codec == "hevc" ? "HEVC" : "H.264";
+
+        Console.WriteLine($"Clip: {probe.Width}x{probe.Height}, {probe.Fps:F2} fps, {probe.Duration:F1} s, {probe.VideoCodec}{sourceRate}, sound: {(probe.HasAudio ? "yes" : "no")}");
+        Console.WriteLine($"Making: {o.Width}x{o.Height}, {fps:F2} fps, {outSeconds:F1} s loop, {outCodec} CRF {o.EffectiveCrf}, sound: {audioMode}");
+        string peakHint = peakReason == "from --maxrate" ? "" : "; --maxrate to change";
+        Console.WriteLine($"Peak bitrate: {Bitrate.ToDisplay(peak)} ({peakReason}{peakHint})");
 
         // ------------------------------------------------------------ 2-3. picture
         // Frames 0..F-1 are the start (the "pre" part), F..N-F-1 the body, N-F..N-1 the end (the "tail").
@@ -115,21 +127,57 @@ internal static class Program
             args2.Add("-an");
         }
 
-        // H.264 High profile, level 4.2, 4:2:0, and a keyframe every 2 seconds. "faststart" puts the index at the
-        // front so playback begins at once.
+        // Codec-specific settings. Both use 4:2:0 (yuv420p, the only chroma format the Pi's decoders take) and the
+        // same preset; the shared rate and keyframe settings follow below.
+        if (o.Codec == "hevc")
+        {
+            // HEVC (H.265) Main profile, level 4.1. Level 4.1 covers 1920x1080 at 60 fps (it allows 133,693,440
+            // luma samples per second; 1080p60 needs 124,416,000) and up to 20 Mbit/s in the Main tier, twice the
+            // highest automatic peak. The Pi 4's and Pi 5's HEVC hardware decoders handle up to level 5.1 (4K60),
+            // so 1080p is well inside what they can do.
+            //
+            // "-tag:v hvc1" stores the codec in the MP4 as "hvc1" instead of ffmpeg's default "hev1"; Apple players
+            // and some TVs and browsers only recognise HEVC in MP4 with that tag, and mpv plays both. ffmpeg maps
+            // -maxrate and -bufsize onto x265's VBV (vbv-maxrate / vbv-bufsize), so the peak cap works as for
+            // H.264. "log-level=error" keeps x265's own banner and statistics off stderr, so stderr holds only real
+            // errors, as with "-loglevel error" above.
+            args2.AddRange(new[]
+            {
+                "-c:v", "libx265", "-tag:v", "hvc1", "-profile:v", "main", "-level", "4.1", "-pix_fmt", "yuv420p",
+                "-x265-params", "log-level=error",
+            });
+        }
+        else
+        {
+            // H.264 High profile, level 4.2.
+            //
+            // Level 4.2 is the H.264 level that covers 1920x1080 at 60 fps: it allows 522,240 macroblocks (16x16
+            // pixel blocks) per second, and 1080p60 needs 8,160 x 60 = 489,600. Level 4.1 (used before) stops at
+            // 245,760, which is only 1080p30. Level 4.2 is also the highest level the Pi 4's H.264 hardware decoder
+            // is rated for, and its frame-size and bitrate limits are the same as 4.1's, so 30 fps output stays
+            // just as playable. Level 4.2 allows up to 62.5 Mbit/s for High profile; the highest automatic peak of
+            // 10 Mbit/s is far below that, so nothing else has to change for 60 fps to stay decodable. At the same
+            // CRF, doubling the frame rate costs much less than twice the bits, because neighbouring frames are
+            // more alike; raise --maxrate (for example 16M) if fast flames look blocky.
+            args2.AddRange(new[]
+            {
+                "-c:v", "libx264", "-profile:v", "high", "-level", "4.2",
+            });
+        }
+
+        // Shared settings: quality (CRF), peak bitrate, a keyframe every 2 seconds, and "faststart", which puts the
+        // index at the front so playback begins at once.
         //
-        // Level 4.2 is the H.264 level that covers 1920x1080 at 60 fps: it allows 522,240 macroblocks (16x16
-        // pixel blocks) per second, and 1080p60 needs 8,160 x 60 = 489,600. Level 4.1 (used before) stops at
-        // 245,760, which is only 1080p30. Level 4.2 is also the highest level the Pi 4's H.264 hardware decoder
-        // is rated for, and its frame-size and bitrate limits are the same as 4.1's, so 30 fps output stays
-        // just as playable. Level 4.2 allows up to 62.5 Mbit/s for High profile; the default --maxrate of
-        // 10 Mbit/s (with a 20 Mbit buffer) is far below that, so nothing else has to change for 60 fps to stay
-        // decodable. At the same CRF, doubling the frame rate costs much less than twice the bits, because
-        // neighbouring frames are more alike; raise --maxrate (for example 16M) if fast flames look blocky.
+        // -bufsize is the size of the decoder's buffer (the VBV) that the peak is measured against. Twice the peak
+        // means the buffer holds about two seconds' worth of data at the peak rate: short bursts, such as the
+        // cross-dissolve at the loop point or a keyframe, may briefly go above the peak, while the average over any
+        // couple of seconds stays at or below it. A smaller buffer would force the encoder to starve those frames;
+        // a much bigger one would make the peak almost meaningless.
         args2.AddRange(new[]
         {
-            "-c:v", "libx264", "-profile:v", "high", "-level", "4.2", "-preset", o.Preset, "-crf", o.Crf.ToString(CultureInfo.InvariantCulture),
-            "-maxrate", o.MaxRate, "-bufsize", "20M", "-g", ((int)Math.Round(fps * 2)).ToString(CultureInfo.InvariantCulture),
+            "-preset", o.Preset, "-crf", o.EffectiveCrf.ToString(CultureInfo.InvariantCulture),
+            "-maxrate", Bitrate.ToFfmpeg(peak), "-bufsize", Bitrate.ToFfmpeg(peak * 2),
+            "-g", ((int)Math.Round(fps * 2)).ToString(CultureInfo.InvariantCulture),
             "-movflags", "+faststart", "-shortest", o.Out,
         });
 
@@ -232,6 +280,15 @@ internal sealed class Probe
     public int Width, Height;
     public bool HasAudio;
 
+    /// <summary>The source's video codec as ffprobe names it, such as "h264", "hevc" or "vp9".</summary>
+    public string VideoCodec = "unknown";
+
+    /// <summary>
+    /// The source's video bitrate in bits/s, or null if ffprobe cannot tell. Used to keep the output from getting
+    /// more bits than the source had (see Bitrate).
+    /// </summary>
+    public long? VideoBitrate;
+
     public static Probe Read(Opt o)
     {
         var psi = new ProcessStartInfo(o.Ffprobe) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -261,16 +318,33 @@ internal sealed class Probe
         using var doc = JsonDocument.Parse(json);
         var probe = new Probe();
         bool haveVideo = false;
+
+        // Sum of the audio streams' bitrates, for the fallback below. It stays "known" only while every audio stream
+        // reports its rate; one stream without a rate makes the sum useless.
+        long audioBitrate = 0;
+        bool audioBitrateKnown = true;
         foreach (var s in doc.RootElement.GetProperty("streams").EnumerateArray())
         {
             string type = s.GetProperty("codec_type").GetString() ?? "";
             if (type == "audio")
             {
                 probe.HasAudio = true;
+                if (ReadBitrate(s) is long rateOfAudio)
+                {
+                    audioBitrate += rateOfAudio;
+                }
+                else
+                {
+                    audioBitrateKnown = false;
+                }
             }
             else if (type == "video" && !haveVideo)
             {
                 haveVideo = true;
+                probe.VideoCodec = s.TryGetProperty("codec_name", out var codec) && codec.GetString() is { Length: > 0 } c ? c : "unknown";
+
+                // MP4 and MOV files store the video stream's bitrate; MKV and WebM usually do not (see the fallback).
+                probe.VideoBitrate = ReadBitrate(s);
                 probe.Width = s.GetProperty("width").GetInt32();
                 probe.Height = s.GetProperty("height").GetInt32();
                 // avg_frame_rate is a fraction such as "30000/1001"; r_frame_rate is the fallback.
@@ -290,8 +364,32 @@ internal sealed class Probe
             throw new InvalidOperationException("The input has no video stream.");
         }
 
-        probe.Duration = double.Parse(doc.RootElement.GetProperty("format").GetProperty("duration").GetString()!, CultureInfo.InvariantCulture);
+        JsonElement format = doc.RootElement.GetProperty("format");
+        probe.Duration = double.Parse(format.GetProperty("duration").GetString()!, CultureInfo.InvariantCulture);
+
+        // Fallback when the video stream has no bitrate of its own: the whole file's bitrate minus the sound. The
+        // container overhead (a fraction of a percent for MP4/MKV) is counted as video, which does not matter here.
+        if (probe.VideoBitrate == null && audioBitrateKnown && ReadBitrate(format) is long total && total > audioBitrate)
+        {
+            probe.VideoBitrate = total - audioBitrate;
+        }
+
         return probe;
+    }
+
+    /// <summary>
+    /// ffprobe's "bit_rate" of a stream or of the format, in bits/s, or null if it is missing or not a number.
+    /// ffprobe writes it as a JSON string, such as "3000000".
+    /// </summary>
+    private static long? ReadBitrate(JsonElement e)
+    {
+        if (e.TryGetProperty("bit_rate", out var rate) && rate.ValueKind == JsonValueKind.String
+            && long.TryParse(rate.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long bps) && bps > 0)
+        {
+            return bps;
+        }
+
+        return null;
     }
 }
 
@@ -299,13 +397,40 @@ internal sealed class Opt
 {
     public bool Help;
     public string? Input;
-    public string Out = "loop.mp4", Ffmpeg = "ffmpeg", Ffprobe = "ffprobe", Preset = "slow", Audio = "keep", MaxRate = "10M";
-    public int Width = 1920, Height = 1080, Crf = 18;
+    public string Out = "loop.mp4", Ffmpeg = "ffmpeg", Ffprobe = "ffprobe", Preset = "slow", Audio = "keep", Codec = "h264";
+    public int Width = 1920, Height = 1080;
     public double FadeSeconds = 2;
     public double? Fps;
 
+    /// <summary>The user's <c>--crf</c>, or null to use the codec's default (see <see cref="EffectiveCrf"/>).</summary>
+    public int? Crf;
+
+    /// <summary>
+    /// The peak bitrate in bits/s from <c>--maxrate</c>. Only meaningful when <see cref="MaxRateGiven"/> is true;
+    /// otherwise the peak is chosen from the source (see Bitrate).
+    /// </summary>
+    public long MaxRate = Bitrate.DefaultPeak;
+
+    /// <summary>True if the user passed <c>--maxrate</c>, so it is used as it is instead of the automatic peak.</summary>
+    public bool MaxRateGiven;
+
+    /// <summary>
+    /// Default CRF for H.264 (libx264): 18, visually close to the source for most material.
+    /// </summary>
+    public const int DefaultCrfH264 = 18;
+
+    /// <summary>
+    /// Default CRF for HEVC (libx265): 22. x265's CRF numbers run about 4 to 6 higher than x264's for the same look
+    /// (x265 CRF 28 is commonly compared to x264 CRF 23), so 22 is roughly what 18 is for H.264, at a noticeably
+    /// smaller file.
+    /// </summary>
+    public const int DefaultCrfHevc = 22;
+
+    /// <summary>The CRF to encode with: the user's <c>--crf</c>, or the default for the chosen codec.</summary>
+    public int EffectiveCrf => Crf ?? (Codec == "hevc" ? DefaultCrfHevc : DefaultCrfH264);
+
     public static void PrintHelp() => Console.WriteLine("""
-        VideoLoopPrep - turn a video into a seamless, Pi-friendly 1080p H.264 loop
+        VideoLoopPrep - turn a video into a seamless, Pi-friendly 1080p H.264 or HEVC loop
 
           --input FILE|URL     the clip to prepare (required). A file you downloaded, or a direct video URL
           --out FILE.mp4       result (default loop.mp4)
@@ -315,9 +440,12 @@ internal sealed class Opt
           --size WxH           output size (default 1920x1080; the picture is scaled and cropped to fill it)
           --fps N              output frame rate. Default: the clip's own rate, at most 60 fps for 1080p or smaller
                                (portrait 1080x1920 too) and at most 30 fps for bigger sizes
-          --crf N              H.264 quality, lower = better and bigger (default 18)
-          --maxrate RATE       peak bitrate (default 10M)
-          --preset NAME        x264 preset: veryfast ... slow ... veryslow (default slow)
+          --codec NAME         h264 (default): plays everywhere   hevc: H.265, a smaller file at the same quality
+                               (hardware-decoded on the Pi 4 and Pi 5; slower to encode)
+          --crf N              quality, lower = better and bigger (default 18 for h264, 22 for hevc)
+          --maxrate RATE       peak bitrate, such as 8M or 8000k. Default: the clip's own bitrate (scaled down
+                               when the output is smaller), at most 10M and at least 1M
+          --preset NAME        encoder preset: veryfast ... slow ... veryslow (default slow)
           --ffmpeg PATH        ffmpeg executable (default: from PATH)
           --ffprobe PATH       ffprobe executable (default: from PATH)
         """);
@@ -378,7 +506,24 @@ internal sealed class Opt
                     o.Crf = int.Parse(Next(), inv);
                     break;
                 case "--maxrate":
-                    o.MaxRate = Next();
+                    o.MaxRate = Bitrate.Parse(Next());
+                    o.MaxRateGiven = true;
+                    break;
+                case "--codec":
+                    o.Codec = Next().ToLowerInvariant();
+                    // "h265" and "x265"/"x264" are accepted as aliases, since people use the names interchangeably.
+                    o.Codec = o.Codec switch
+                    {
+                        "h265" or "x265" => "hevc",
+                        "x264" or "avc" => "h264",
+                        _ => o.Codec,
+                    };
+
+                    if (o.Codec is not ("h264" or "hevc"))
+                    {
+                        throw new ArgumentException("--codec must be h264 or hevc.");
+                    }
+
                     break;
                 case "--preset":
                     o.Preset = Next();
