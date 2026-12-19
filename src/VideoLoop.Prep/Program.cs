@@ -324,7 +324,7 @@ internal sealed class Opt
 {
     public bool Help;
     public string? Input;
-    public string Out = "loop.mp4", Ffmpeg = "ffmpeg", Ffprobe = "ffprobe", Preset = "slow", Audio = "auto", MaxRate = "10M";
+    public string Out = "video.mkv", Ffmpeg = "ffmpeg", Ffprobe = "ffprobe", Preset = "slow", Audio = "auto", MaxRate = "10M";
     public int Width = 1920, Height = 1080, Crf = 18;
     public double FadeSeconds = 2;
     public float Volume = 0.8f;
@@ -335,7 +335,7 @@ internal sealed class Opt
         VideoLoopPrep - turn a video into a seamless, Pi-friendly 1080p H.264 loop with crackling sound
 
           --input FILE|URL     the clip to prepare (required). A file you downloaded, or a direct video URL
-          --out FILE.mp4       result (default loop.mp4)
+          --out FILE.mkv       result (default video.mkv)
           --fade N             seconds of cross-dissolve at the loop point (default 2)
           --audio MODE         auto (default): keep the clip's sound if it has any, otherwise synthesise crackle
                                keep: use the clip's own sound   synth: synthesised crackle   none: silent

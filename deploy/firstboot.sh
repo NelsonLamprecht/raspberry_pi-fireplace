@@ -3,7 +3,7 @@
 # Video Loop imager). The imager left everything in /boot/firmware/videoloop:
 #   debs/            mpv and every package it needs, so no network is required (optional)
 #   install.sh       the normal installer, also usable by hand
-#   VideoLoopHost, loop.mp4, appsettings.json, asound.conf, videoloop.service
+#   VideoLoopHost, video.mkv, appsettings.json, asound.conf, videoloop.service
 # Output goes to /var/log/videoloop-firstboot.log as well as the boot log.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,9 +18,9 @@ if compgen -G "$HERE/debs/*.deb" >/dev/null; then
 fi
 
 # install.sh skips its own apt step when mpv is already there.
-bash "$HERE/install.sh" "$HERE/loop.mp4" "$HERE/VideoLoopHost"
+bash "$HERE/install.sh" "$HERE/video.mkv" "$HERE/VideoLoopHost"
 
 # Free the boot partition: firmware and kernel updates need room there, and everything is in
 # /opt/videoloop now. The small files stay so install.sh can be re-run by hand.
-rm -rf "$HERE/debs" "$HERE/loop.mp4" "$HERE/VideoLoopHost"
+rm -rf "$HERE/debs" "$HERE/video.mkv" "$HERE/VideoLoopHost"
 echo "Video Loop first boot finished."

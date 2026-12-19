@@ -178,7 +178,7 @@ public class BootPartitionTests : IDisposable
 
         var settings = new ImagerSettings { WifiSsid = "Home", HdmiPort = 1, Volume = 40, Audio = false };
         var answers = new CardAnswers("living-room", null, ["ssh-ed25519 AAAAkey me@pc"], WifiPsk.Derive("Home", "password1"));
-        var payload = new Payload([(script, "install.sh"), (video, "loop.mp4")], appSettings, null);
+        var payload = new Payload([(script, "install.sh"), (video, "video.mkv")], appSettings, null);
 
         BootPartition.Prepare(root, settings, answers, payload);
 
@@ -186,7 +186,7 @@ public class BootPartitionTests : IDisposable
 
         // Scripts get Linux line endings; the video is copied byte for byte (its 13,10 must survive).
         Assert.Equal("#!/bin/bash\necho hi\n", File.ReadAllText(Path.Combine(folder, "install.sh")));
-        Assert.Equal(new byte[] { 1, 2, 3, 13, 10 }, File.ReadAllBytes(Path.Combine(folder, "loop.mp4")));
+        Assert.Equal(new byte[] { 1, 2, 3, 13, 10 }, File.ReadAllBytes(Path.Combine(folder, "video.mkv")));
 
         var app = File.ReadAllText(Path.Combine(folder, "appsettings.json"));
         Assert.Contains("vc4hdmi1", app);

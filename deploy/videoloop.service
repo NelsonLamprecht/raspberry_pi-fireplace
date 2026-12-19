@@ -1,5 +1,5 @@
 # Runs the .NET video loop host from boot. The host starts mpv full screen on the HDMI output, looping
-# /opt/videoloop/loop.mp4 with sound, watches it, and restarts it if it dies or freezes.
+# /opt/videoloop/video.mkv with sound, watches it, and restarts it if it dies or freezes.
 # mpv draws straight to the screen through DRM/KMS, so no desktop is needed.
 # All player settings (volume, HDMI port, restart timing) live in /opt/videoloop/appsettings.json.
 [Unit]
