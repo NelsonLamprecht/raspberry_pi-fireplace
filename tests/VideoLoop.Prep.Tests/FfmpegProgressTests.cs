@@ -267,12 +267,13 @@ public class EncodeProgressDisplayTests
         display.Finish(succeeded: true);
         string[] lines = writer.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
 
-        // 5 %, 10 % ... 100 % is 20 lines, then "Encoded in ...". No '\r' in redirected output.
+        // 5 %, 10 % ... 100 % is 20 lines, then "Encoded in ...". No '\r' redraws in redirected output (the
+        // line endings themselves are "\r\n" on Windows, so they are removed before checking).
         Assert.Equal(21, lines.Length);
         Assert.StartsWith("Encoding: 5.0%", lines[0]);
         Assert.StartsWith("Encoding: 100.0%", lines[19]);
         Assert.StartsWith("Encoded in ", lines[20]);
-        Assert.DoesNotContain('\r', writer.ToString());
+        Assert.DoesNotContain('\r', writer.ToString().Replace(Environment.NewLine, "\n"));
     }
 
     [Fact]

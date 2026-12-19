@@ -9,7 +9,7 @@ It runs on **Windows, macOS and Linux**, as a window (`VideoLoopImager`) or on t
 ## Before the first run
 
 1. Build the Pi player once: `.\deploy\publish.ps1` on Windows or `./deploy/publish.sh` elsewhere. This makes `artifacts/pi`.
-2. Have the video ready (for example `loop.mp4` made by `VideoLoop.Prep`). Any format mpv plays works.
+2. Have the video ready (for example `video.mkv` made by `VideoLoop.Prep`). Any format mpv plays works.
 3. Have an SSH key if you want to log in to the Pis: `ssh-keygen -t ed25519` makes `~/.ssh/id_ed25519.pub`.
 
 ## Run it
@@ -35,7 +35,7 @@ On the command line, settings come from `imager.json` (copy `src/VideoLoop.Image
 3. **Writes the card** and reads it back to check every byte (this can be switched off to save time).
 4. **Sets up the first boot** on the card's boot partition:
    - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes).
-   - `videoloop/`: the player, the video (as `loop.mp4`), `appsettings.json` with your HDMI port and volume, the bundled packages, and `firstboot.sh`, which installs it all and then deletes the large files to free the boot partition.
+   - `videoloop/`: the player, the video (as `video.mkv`), `appsettings.json` with your HDMI port and volume, the bundled packages, and `firstboot.sh`, which installs it all and then deletes the large files to free the boot partition.
    - `config.txt` and `cmdline.txt`: quiet boot and Bluetooth off, if chosen.
 
 On the Pi, the first boot's log is in `/var/log/videoloop-firstboot.log`.
@@ -61,7 +61,7 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `VideoPath` | `loop.mp4` | The video to loop |
+| `VideoPath` | `video.mkv` | The video to loop |
 | `PublishFolder` | `artifacts/pi` | Output of the publish script |
 | `ImagePath` | empty | Local image instead of downloading |
 | `BundlePackages` | true | Put mpv on the card for an offline first boot |

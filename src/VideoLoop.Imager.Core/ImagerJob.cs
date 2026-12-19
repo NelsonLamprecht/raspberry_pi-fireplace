@@ -12,8 +12,8 @@ public sealed class ImagerJob(ImagerSettings settings)
     /// <summary>Files from the publish folder the Pi cannot do without.</summary>
     private static readonly string[] RequiredPublishFiles = ["VideoLoopHost", "install.sh", "videoloop.service", "asound.conf"];
 
-    /// <summary>Name the video gets on the card; install.sh installs it as /opt/videoloop/loop.mp4.</summary>
-    private const string VideoNameOnCard = "loop.mp4";
+    /// <summary>Name the video gets on the card; install.sh installs it as /opt/videoloop/video.mkv.</summary>
+    private const string VideoNameOnCard = "video.mkv";
 
     public ImagerSettings Settings { get; } = settings;
 

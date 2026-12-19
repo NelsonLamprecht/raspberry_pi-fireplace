@@ -38,8 +38,8 @@ public sealed class ImagerSettings
     /// </summary>
     public string PublishFolder { get; set; } = "artifacts/pi";
 
-    /// <summary>The video to loop. Any format mpv plays; it is installed on the Pi as /opt/videoloop/loop.mp4.</summary>
-    public string VideoPath { get; set; } = "loop.mp4";
+    /// <summary>The video to loop. Any format mpv plays; it is installed on the Pi as /opt/videoloop/video.mkv.</summary>
+    public string VideoPath { get; set; } = "video.mkv";
 
     // ---------------------------------------------------------------- identity
 

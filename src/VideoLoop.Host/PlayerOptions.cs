@@ -10,7 +10,7 @@ internal sealed class PlayerOptions
     public const string SectionName = "Player";
 
     /// <summary>The video to loop.</summary>
-    public string VideoPath { get; set; } = "/opt/videoloop/loop.mp4";
+    public string VideoPath { get; set; } = "/opt/videoloop/video.mkv";
 
     /// <summary>The mpv program. /usr/bin/mpv is where "apt install mpv" puts it.</summary>
     public string MpvPath { get; set; } = "/usr/bin/mpv";

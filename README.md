@@ -6,12 +6,12 @@ Use any video clip you have the rights to: one you filmed yourself, or one with 
 
 ```bash
 # 1. on your PC (needs the .NET SDK and ffmpeg)
-dotnet run --project src/VideoLoop.Prep -c Release -- --input clip.mp4 --out loop.mp4
+dotnet run --project src/VideoLoop.Prep -c Release -- --input pexels-loop.mp4 --out video.mkv
 
 # 2. build the Pi host, copy to the Pi and install
 ./deploy/publish.sh   # Windows: .\deploy\publish.ps1
-scp -r artifacts/pi loop.mp4 <user>@<host>.local:~/
-ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./install.sh ../loop.mp4 ./VideoLoopHost'
+scp -r artifacts/pi video.mkv <user>@<host>.local:~/
+ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./install.sh ../video.mkv ./VideoLoopHost'
 ```
 
 Step by step, with settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md)**.

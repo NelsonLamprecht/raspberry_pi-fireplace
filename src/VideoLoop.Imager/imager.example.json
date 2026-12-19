@@ -4,7 +4,7 @@
   "BundlePackages": true,
   "VerifyAfterWrite": true,
   "PublishFolder": "artifacts/pi",
-  "VideoPath": "loop.mp4",
+  "VideoPath": "video.mkv",
   "HostnamePattern": "videoloop-{n}",
   "UserName": "pi",
   "AskForPassword": false,

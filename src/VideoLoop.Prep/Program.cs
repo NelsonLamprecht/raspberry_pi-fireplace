@@ -397,7 +397,7 @@ internal sealed class Opt
 {
     public bool Help;
     public string? Input;
-    public string Out = "loop.mp4", Ffmpeg = "ffmpeg", Ffprobe = "ffprobe", Preset = "slow", Audio = "keep", Codec = "h264";
+    public string Out = "video.mkv", Ffmpeg = "ffmpeg", Ffprobe = "ffprobe", Preset = "slow", Audio = "keep", Codec = "h264";
     public int Width = 1920, Height = 1080;
     public double FadeSeconds = 2;
     public double? Fps;
@@ -433,7 +433,7 @@ internal sealed class Opt
         VideoLoopPrep - turn a video into a seamless, Pi-friendly 1080p H.264 or HEVC loop
 
           --input FILE|URL     the clip to prepare (required). A file you downloaded, or a direct video URL
-          --out FILE.mp4       result (default loop.mp4)
+          --out FILE.mkv       result (default video.mkv)
           --fade N             seconds of cross-dissolve at the loop point (default 2)
           --audio MODE         keep (default): keep the clip's own sound, looped with the same cross-fade
                                (a clip without sound gives a silent loop)   none: drop the sound
