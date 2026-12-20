@@ -2,7 +2,7 @@
 # anyone running build-image.sh. Runs deploy/latest-base-image.sh, which reads Raspberry Pi's OS list (no image
 # download); when Raspberry Pi has published a newer image it pushes branch automation/base-image and opens (or
 # updates) a pull request into the default branch. Review and merge it to move to the new base image.
-#   - Run it by hand: Actions > "Update base image" > Run workflow. It also checks every Monday.
+#   - Runs only when started by hand: Actions > "Update base image" > Run workflow. There is no schedule.
 #   - Needs Settings > Actions > General > Workflow permissions > "Allow GitHub Actions to create and approve
 #     pull requests". Without it the branch is still pushed and the job says how to open the PR by hand.
 #   - Every action is pinned to a full commit SHA, with the version in a comment (see ci.yml).
@@ -10,9 +10,6 @@ name: Update base image
 
 on:
   workflow_dispatch:
-  schedule:
-    # Mondays 12:00 UTC.
-    - cron: '0 12 * * 1'
 
 permissions:
   contents: read
