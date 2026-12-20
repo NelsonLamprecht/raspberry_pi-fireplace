@@ -121,6 +121,9 @@ done
 for f in asound.conf videoloop.service firstboot.sh journald-videoloop.conf videoloop-boot-status.service boot-status.sh; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
 done
+for f in docs/SOURCE-OFFER.md THIRD-PARTY-NOTICES.md; do
+  [ -f "$REPO/$f" ] || die "not found: $REPO/$f"
+done
 
 # ----- Provenance: which source this image is built from -----
 # In CI the commit is GITHUB_SHA (passed through sudo with --preserve-env); elsewhere it comes from git.
@@ -467,6 +470,23 @@ in_chroot dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' | LC_ALL=C 
 } > "$MNT/opt/videoloop/image-manifest.txt"
 chmod 0644 "$MNT/opt/videoloop/image-manifest.txt"
 
+# ----- License files and the source list (see "Licenses" at the top) -----
+# The license texts must survive: a dpkg path-exclude for /usr/share/doc (some slimmed-down images have one)
+# would have dropped the copyright files of the packages installed above. mpv and alsa-utils were installed by
+# this script, so their copyright files are the ones to check.
+for pkg in mpv alsa-utils; do
+  [ -f "$MNT/usr/share/doc/$pkg/copyright" ] || die "/usr/share/doc/$pkg/copyright is missing from the image: license texts must be kept (check /etc/dpkg/dpkg.cfg.d for a path-exclude)"
+done
+SOURCES_LIST="$WORK/image-sources.txt"
+"$REPO/deploy/collect-sources.sh" list --rootfs "$MNT" --out "$SOURCES_LIST"
+install -m 0644 "$SOURCES_LIST" "$MNT/opt/videoloop/image-sources.txt"
+# Plain-text copies, so they read the same with "less" on the Pi or in Notepad on the boot partition. The boot
+# partition (FAT, readable on any PC) gets the offer too, because it is the part of the card people actually see.
+install -m 0644 "$REPO/docs/SOURCE-OFFER.md" "$MNT/opt/videoloop/SOURCE-OFFER.txt"
+# cp, not install -m: FAT has no Unix permissions, and chmod on it can fail with "Operation not permitted".
+cp "$REPO/docs/SOURCE-OFFER.md" "$MNT/boot/firmware/SOURCE-OFFER.txt"
+install -m 0644 "$REPO/THIRD-PARTY-NOTICES.md" "$MNT/opt/videoloop/THIRD-PARTY-NOTICES.md"
+
 # ----- Clean up the chroot -----
 in_chroot apt-get clean
 rm -rf "$MNT"/var/lib/apt/lists/*
@@ -521,6 +541,8 @@ rm -f "$IMG"
   cat "$MANIFEST_PACKAGES"
 } > "$OUT/$NAME.manifest.txt"
 rm -f "$MANIFEST_HEAD" "$MANIFEST_PACKAGES"
+# The source list next to the image, for deploy/collect-sources.sh fetch (and as a release file).
+mv -f "$SOURCES_LIST" "$OUT/$NAME.sources.txt"
 
 echo "Done: $OUT/$NAME"
 cat "$OUT/$NAME.sha256"
