@@ -23,7 +23,6 @@
   <Folder Name="/imager/">
     <Project Path="src/VideoLoop.Imager.Core/VideoLoop.Imager.Core.csproj" />
     <Project Path="src/VideoLoop.Imager/VideoLoop.Imager.csproj" />
-    <Project Path="src/VideoLoop.Imager.Gui/VideoLoop.Imager.Gui.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/VideoLoop.Imager.Tests/VideoLoop.Imager.Tests.csproj" />
