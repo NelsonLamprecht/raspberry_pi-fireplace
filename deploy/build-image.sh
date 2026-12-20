@@ -9,20 +9,21 @@
 #
 #   --host        output of "dotnet publish src/VideoLoop.Host -c Release -r linux-arm64" (VideoLoopHost and
 #                 appsettings.json)
-#   --out         where the finished videoloop-<version>-<release date>-arm64-lite.img.xz, its .sha256 and its
-#                 .manifest.txt go; the downloaded base image is cached in <out>/cache
+#   --out         where the finished videoloop-<version>-<release date>-arm64-lite.img.xz, its .sha256, its
+#                 .manifest.txt and its .base-image.env go; the downloaded base image is cached in <out>/cache
 #   --version     version written into the image (/opt/videoloop/IMAGE-VERSION) and the file name
 #   --latest      use the current Raspberry Pi OS Lite arm64 image (as picked by deploy/latest-base-image.sh)
-#                 instead of the one pinned in deploy/base-image.env, and print the lines that would pin it
+#                 even when deploy/base-image.env pins one
 #   --base-image  use this Raspberry Pi OS Lite arm64 .img.xz instead of downloading one. It must be checked:
 #                 give its SHA-256 with --base-sha256, or put <file>.sha256 (sha256sum format) next to it
 #   --base-sha256 the expected SHA-256 of the --base-image file
 #   --allow-unverified-base  use --base-image without any SHA-256 to check it against (recorded in the manifest)
 #   --extra-mb    how much to grow the root partition by, in MB (default 1024)
 #
-# Base image: by default the image pinned in deploy/base-image.env (URL, SHA-256, release date), so the starting
-# point of every build is chosen in a reviewed commit. The manifest's base-image-mode line says which of
-# pinned, latest or local was used.
+# Base image: the one pinned in deploy/base-image.env (URL, SHA-256, release date) when that file is filled in,
+# otherwise the latest one in Raspberry Pi's OS list (deploy/latest-base-image.sh, at build time). The manifest's
+# base-image-mode line says which of pinned, latest or local was used, and <image>.base-image.env holds the
+# values that pin this exact base (copy it over deploy/base-image.env to rebuild from it).
 #
 # videoloop.service is installed but NOT enabled: firstboot.sh (baked into the image as
 # /opt/videoloop/firstboot.sh and run by cloud-init on the card's first boot) enables it once the card's own
@@ -49,10 +50,11 @@ Usage: sudo deploy/build-image.sh --host <publish dir> --out <dir> --version <v>
 
 Builds a Raspberry Pi OS Lite arm64 image with mpv, alsa-utils and VideoLoopHost preinstalled.
   --host        dotnet publish output for linux-arm64 (VideoLoopHost, appsettings.json)
-  --out         output directory for the .img.xz, .sha256 and .manifest.txt (base image cached in <out>/cache)
+  --out         output directory for the .img.xz, .sha256, .manifest.txt and .base-image.env (base image
+                cached in <out>/cache)
   --version     version string written to /opt/videoloop/IMAGE-VERSION and the file name
-  --latest      use the current Raspberry Pi OS Lite arm64 image (deploy/latest-base-image.sh) instead of the
-                one pinned in deploy/base-image.env, and print the values that would pin it
+  --latest      use the current Raspberry Pi OS Lite arm64 image (deploy/latest-base-image.sh) even when
+                deploy/base-image.env pins one (without a pin it is used anyway)
   --base-image  local Raspberry Pi OS Lite arm64 .img.xz to start from
   --base-sha256 expected SHA-256 of --base-image (default: read <file>.sha256 next to it)
   --allow-unverified-base  use --base-image without a SHA-256 check
@@ -177,8 +179,9 @@ mkdir -p "$WORK"
 
 # ----- Base image -----
 # Three ways to choose it, recorded in the manifest as base-image-mode:
-#   pinned  (default)    the URL, SHA-256 and release date in deploy/base-image.env
-#   latest  (--latest)   whatever Raspberry Pi's OS list names as current today (deploy/latest-base-image.sh)
+#   pinned  the URL, SHA-256 and release date set in deploy/base-image.env
+#   latest  whatever Raspberry Pi's OS list names as current today (deploy/latest-base-image.sh): the default
+#           while deploy/base-image.env pins nothing, or always with --latest
 #   local   (--base-image) a file on this machine, checked against a SHA-256 unless --allow-unverified-base
 EXTRACT_SHA256=""
 EXPECTED_BASE_SHA256=""
@@ -237,25 +240,46 @@ if [ -n "$BASE_IMAGE" ]; then
     die "no SHA-256 to check $BASE_IMAGE against: pass --base-sha256 <hex>, put $BASE_NAME.sha256 next to it, or pass --allow-unverified-base"
   fi
 else
-  # latest: deploy/latest-base-image.sh writes today's values to a temporary copy of base-image.env, which is
-  # then read and checked exactly like the pinned file.
-  if [ "$LATEST" = yes ]; then
+  # The committed file pins nothing while URL, SHA-256 and release date are all empty (or still PLACEHOLDER, as
+  # older copies of the file had). A half-filled file is an error rather than silently "latest".
+  pinned=0
+  unpinned=0
+  if [ -f "$BASE_IMAGE_ENV" ]; then
+    for key in BASE_IMAGE_URL BASE_IMAGE_SHA256 BASE_IMAGE_RELEASE_DATE; do
+      v="$(env_value "$key")"
+      if [ -z "$v" ] || [ "$v" = PLACEHOLDER ]; then
+        unpinned=$((unpinned + 1))
+      else
+        pinned=$((pinned + 1))
+      fi
+    done
+  else
+    unpinned=3
+  fi
+  if [ "$pinned" -gt 0 ] && [ "$unpinned" -gt 0 ]; then
+    die "deploy/base-image.env is only partly filled in: set BASE_IMAGE_URL, BASE_IMAGE_SHA256 and BASE_IMAGE_RELEASE_DATE to pin a base image, or empty all of them to use the latest one"
+  fi
+
+  # latest: deploy/latest-base-image.sh writes today's values to a temporary env file (the committed one is never
+  # changed), which is then read and checked exactly like a pinned file.
+  if [ "$LATEST" = yes ] || [ "$pinned" -eq 0 ]; then
     BASE_MODE=latest
     BASE_IMAGE_ENV="$WORK/base-image.latest.env"
-    "$REPO/deploy/latest-base-image.sh" > "$BASE_IMAGE_ENV"
+    "$REPO/deploy/latest-base-image.sh" --output "$BASE_IMAGE_ENV"
+    if [ "$LATEST" = yes ] && [ "$pinned" -gt 0 ]; then
+      echo "Using latest base image (--latest overrides the pin in deploy/base-image.env)"
+    else
+      echo "Using latest base image (deploy/base-image.env pins none)"
+    fi
   else
     BASE_MODE=pinned
+    echo "Using pinned base image from deploy/base-image.env"
   fi
-  [ -f "$BASE_IMAGE_ENV" ] || die "not found: $BASE_IMAGE_ENV (it pins the base image; deploy/latest-base-image.sh --write creates it)"
   BASE_URL="$(env_value BASE_IMAGE_URL)"
   EXPECTED_BASE_SHA256="$(env_value BASE_IMAGE_SHA256)"
   RELEASE_DATE="$(env_value BASE_IMAGE_RELEASE_DATE)"
   EXTRACT_SHA256="$(env_value BASE_IMAGE_EXTRACT_SHA256)"
 
-  # The file ships with PLACEHOLDER values until filled in; say how to fix that rather than download "PLACEHOLDER".
-  if [[ "$BASE_URL$EXPECTED_BASE_SHA256$RELEASE_DATE" == *PLACEHOLDER* ]] || [ -z "$BASE_URL" ] || [ -z "$EXPECTED_BASE_SHA256" ] || [ -z "$RELEASE_DATE" ]; then
-    die "deploy/base-image.env still holds placeholder values, so there is no pinned base image yet. Fill it in with GitHub > Actions > \"Update base image\" > Run workflow (then merge its pull request), or run deploy/latest-base-image.sh --write and commit the result. --latest builds from the current image without pinning it."
-  fi
   # A placeholder in the optional extract value only means "not known".
   if [ "$EXTRACT_SHA256" = PLACEHOLDER ]; then
     EXTRACT_SHA256=""
@@ -263,15 +287,15 @@ else
   # sha256sum prints lowercase; accept values pasted in uppercase too.
   EXPECTED_BASE_SHA256="${EXPECTED_BASE_SHA256,,}"
   EXTRACT_SHA256="${EXTRACT_SHA256,,}"
-  [[ "$BASE_URL" == https://downloads.raspberrypi.com/* ]] || die "BASE_IMAGE_URL in deploy/base-image.env must start with https://downloads.raspberrypi.com/ (got: $BASE_URL)"
-  is_sha256 "$EXPECTED_BASE_SHA256" || die "BASE_IMAGE_SHA256 in deploy/base-image.env must be 64 hex digits"
-  [[ "$RELEASE_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "BASE_IMAGE_RELEASE_DATE in deploy/base-image.env must look like 2025-05-13"
+  [[ "$BASE_URL" == https://downloads.raspberrypi.com/* ]] || die "BASE_IMAGE_URL in $BASE_IMAGE_ENV must start with https://downloads.raspberrypi.com/ (got: $BASE_URL)"
+  is_sha256 "$EXPECTED_BASE_SHA256" || die "BASE_IMAGE_SHA256 in $BASE_IMAGE_ENV must be 64 hex digits"
+  [[ "$RELEASE_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "BASE_IMAGE_RELEASE_DATE in $BASE_IMAGE_ENV must look like 2025-05-13"
   if [ -n "$EXTRACT_SHA256" ]; then
-    is_sha256 "$EXTRACT_SHA256" || die "BASE_IMAGE_EXTRACT_SHA256 in deploy/base-image.env must be 64 hex digits or empty"
+    is_sha256 "$EXTRACT_SHA256" || die "BASE_IMAGE_EXTRACT_SHA256 in $BASE_IMAGE_ENV must be 64 hex digits or empty"
   fi
 
   BASE_NAME="$(basename "$BASE_URL")"
-  [[ "$BASE_NAME" =~ ^[A-Za-z0-9._-]+\.img\.xz$ ]] || die "BASE_IMAGE_URL in deploy/base-image.env must end in a plain <name>.img.xz"
+  [[ "$BASE_NAME" =~ ^[A-Za-z0-9._-]+\.img\.xz$ ]] || die "BASE_IMAGE_URL in $BASE_IMAGE_ENV must end in a plain <name>.img.xz"
   BASE_IMAGE="$OUT/cache/$BASE_NAME"
   fetch_base "$BASE_URL" "$BASE_IMAGE" "$EXPECTED_BASE_SHA256"
 fi
@@ -535,6 +559,19 @@ xz -T0 -c "$IMG" > "$OUT/$NAME"
 rm -f "$IMG"
 (cd "$OUT" && sha256sum "$NAME" > "$NAME.sha256")
 
+# The values that pin this exact base image, ready to copy over deploy/base-image.env (same header, so a pin
+# changes only the four values). A local --base-image has no download URL, so there is nothing to pin.
+rm -f "$OUT/$NAME.base-image.env"
+if [ "$BASE_MODE" != local ]; then
+  {
+    grep '^#' "$BASE_IMAGE_ENV" || true # a hand-written pin may have no comments
+    echo "BASE_IMAGE_URL=$BASE_URL"
+    echo "BASE_IMAGE_SHA256=$BASE_SHA256"
+    echo "BASE_IMAGE_RELEASE_DATE=$RELEASE_DATE"
+    echo "BASE_IMAGE_EXTRACT_SHA256=$EXTRACT_SHA256"
+  } > "$OUT/$NAME.base-image.env"
+fi
+
 # The manifest published next to the image: the same lines as /opt/videoloop/image-manifest.txt plus what can
 # only be known once the image is finished.
 {
@@ -556,13 +593,7 @@ cat "$OUT/$NAME.sha256"
 # The key lines of the manifest for the build log: sed prints up to the "[packages]" line, then quits.
 sed '/^\[packages\]$/q' "$OUT/$NAME.manifest.txt"
 
-# --latest: the values that pin this exact base image, for deploy/base-image.env.
-if [ "$BASE_MODE" = latest ]; then
+if [ -f "$OUT/$NAME.base-image.env" ]; then
   echo
-  echo "To pin this base image, run deploy/latest-base-image.sh --write (or the \"Update base image\" workflow),"
-  echo "or set these lines in deploy/base-image.env:"
-  echo "BASE_IMAGE_URL=$BASE_URL"
-  echo "BASE_IMAGE_SHA256=$BASE_SHA256"
-  echo "BASE_IMAGE_RELEASE_DATE=$RELEASE_DATE"
-  echo "BASE_IMAGE_EXTRACT_SHA256=$EXTRACT_SHA256"
+  echo "To pin this base image, copy $OUT/$NAME.base-image.env over deploy/base-image.env and commit it."
 fi

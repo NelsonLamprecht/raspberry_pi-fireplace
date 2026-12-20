@@ -38,6 +38,23 @@ echo stale > "$TMP/deploy/base-image.env"
 BASE_IMAGE_OS_LIST="$HERE/os_list.json" bash "$TMP/deploy/latest-base-image.sh" --write 2>/dev/null
 cmp -s "$TMP/deploy/base-image.env" "$TMP/out.env" || fail "--write did not write the printed content"
 
+# 3b. --output writes to the given file, prints nothing on stdout and leaves base-image.env alone (build-image.sh
+#     relies on this to use the latest image without touching the committed file).
+echo committed > "$TMP/deploy/base-image.env"
+BASE_IMAGE_OS_LIST="$HERE/os_list.json" bash "$TMP/deploy/latest-base-image.sh" --output "$TMP/output.env" > "$TMP/output.stdout" 2>/dev/null \
+  || fail "--output failed"
+cmp -s "$TMP/output.env" "$TMP/out.env" || fail "--output did not write the printed content"
+[ ! -s "$TMP/output.stdout" ] || fail "--output also printed to stdout"
+[ "$(cat "$TMP/deploy/base-image.env")" = committed ] || fail "--output changed base-image.env"
+if bash "$SCRIPT" --output >/dev/null 2>&1; then
+  fail "accepted --output without a file name"
+fi
+
+# 3c. The committed deploy/base-image.env pins nothing (empty values), so builds use the latest image by default.
+for key in BASE_IMAGE_URL BASE_IMAGE_SHA256 BASE_IMAGE_RELEASE_DATE BASE_IMAGE_EXTRACT_SHA256; do
+  grep -qx "$key=" "$DEPLOY/base-image.env" || fail "deploy/base-image.env should leave $key empty"
+done
+
 # 4. Entries that must not be pinned are rejected. The .sha256 fallback points at a missing file, so an entry
 #    without a usable checksum fails instead of fetching one.
 expect_rejected() {

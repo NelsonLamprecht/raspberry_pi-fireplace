@@ -16,8 +16,10 @@
 #     SHA-256 (see deploy/build-image.sh).
 #   - The release job attests the image and manifest, so "gh attestation verify <file> --repo <owner>/<repo>"
 #     proves this workflow built them (see docs/IMAGER.md).
-#   - The base Raspberry Pi OS image is the one pinned in deploy/base-image.env (URL and SHA-256), not whatever
-#     is current on the day of the build.
+#   - The base Raspberry Pi OS image is the latest one in Raspberry Pi's OS list, looked up during the build,
+#     unless deploy/base-image.env pins one (URL and SHA-256). Either way it is downloaded and checked against
+#     its SHA-256, recorded in the manifest, and published as <image>.base-image.env: copy that file over
+#     deploy/base-image.env to rebuild from exactly the same base.
 #   - Every action is pinned to a full commit SHA (a tag can be moved; a commit cannot), with the version in a
 #     comment. Dependabot (.github/dependabot.yml) proposes updates to the pins.
 #
@@ -113,6 +115,7 @@ jobs:
             out/videoloop-*.img.xz
             out/videoloop-*.img.xz.sha256
             out/videoloop-*.img.xz.manifest.txt
+            out/videoloop-*.img.xz.base-image.env
           # Already xz-compressed; compressing again only costs time.
           compression-level: 0
           # Test builds only; tagged builds live on the release.
@@ -218,12 +221,13 @@ jobs:
       # Records, signed by GitHub, that these exact files (by SHA-256) were built by this workflow run from this
       # repository and commit. Verify a download with: gh attestation verify <file> --repo <owner>/<repo>
       # The source parts themselves are not attested: SHA256SUMS pins each part, so attesting it covers them.
-      - name: Attest the image, its manifest and the source checksums
+      - name: Attest the image, its manifest, its base-image pin and the source checksums
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             out/videoloop-*.img.xz
             out/videoloop-*.img.xz.manifest.txt
+            out/videoloop-*.img.xz.base-image.env
             out-sources/videoloop-${{ needs.build.outputs.version }}-sources.SHA256SUMS
             out-sources/videoloop-*.img.xz.sources.txt
 
@@ -233,10 +237,10 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           shopt -s nullglob
-          files=(out/videoloop-*.img.xz out/videoloop-*.img.xz.sha256 out/videoloop-*.img.xz.manifest.txt)
-          # One image, its checksum and its manifest: anything else means the build went wrong.
-          if [ "${#files[@]}" -ne 3 ]; then
-            echo "::error::Expected an image, its .sha256 and its .manifest.txt; found: ${files[*]:-nothing}"
+          files=(out/videoloop-*.img.xz out/videoloop-*.img.xz.sha256 out/videoloop-*.img.xz.manifest.txt out/videoloop-*.img.xz.base-image.env)
+          # One image, its checksum, its manifest and its base-image pin: anything else means the build went wrong.
+          if [ "${#files[@]}" -ne 4 ]; then
+            echo "::error::Expected an image, its .sha256, its .manifest.txt and its .base-image.env; found: ${files[*]:-nothing}"
             exit 1
           fi
 
@@ -261,7 +265,7 @@ jobs:
             prerelease=(--prerelease)
           fi
           title="Video Loop image $VERSION"
-          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file, and that GitHub built it here with: gh attestation verify <file> --repo $GITHUB_REPOSITORY. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card. The image contains GPL and LGPL software; its complete corresponding source code is attached as videoloop-$VERSION-sources.tar.part-* (join with: cat videoloop-$VERSION-sources.tar.part-* | tar -xf -; check against videoloop-$VERSION-sources.SHA256SUMS). See THIRD-PARTY-NOTICES.md and docs/SOURCE-OFFER.md in the repository."
+          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file, and that GitHub built it here with: gh attestation verify <file> --repo $GITHUB_REPOSITORY. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card. The .base-image.env pins the exact Raspberry Pi OS base image it was built from: copy it over deploy/base-image.env to rebuild from the same base. The image contains GPL and LGPL software; its complete corresponding source code is attached as videoloop-$VERSION-sources.tar.part-* (join with: cat videoloop-$VERSION-sources.tar.part-* | tar -xf -; check against videoloop-$VERSION-sources.SHA256SUMS). See THIRD-PARTY-NOTICES.md and docs/SOURCE-OFFER.md in the repository."
 
           # A release for this tag may already exist (created on the site). Upload only while it has no files: a
           # published image is never replaced (no --clobber).
