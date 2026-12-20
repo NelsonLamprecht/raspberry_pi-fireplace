@@ -425,7 +425,7 @@ FodyWeavers.xsd
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
 
-# Video clips are large and not ours to publish (see docs/VIDEO.md)
+# Video clips are large: only the default video.mkv is tracked (with Git LFS); see docs/VIDEO.md.
 *.mp4
 *.mov
 *.mkv
