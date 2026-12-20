@@ -20,6 +20,13 @@
 #     is current on the day of the build.
 #   - Every action is pinned to a full commit SHA (a tag can be moved; a commit cannot), with the version in a
 #     comment. Dependabot (.github/dependabot.yml) proposes updates to the pins.
+#
+# Licenses: the image contains GPL and LGPL software (the Linux kernel, mpv, FFmpeg and more), so every release
+# also carries the corresponding source code. The "sources" job runs deploy/collect-sources.sh on the image's
+# source list (<image>.sources.txt, written by build-image.sh) and the release job attaches the result:
+# videoloop-<version>-sources.tar.part-aa, -ab, ... and videoloop-<version>-sources.SHA256SUMS. The sources job
+# fails, and so nothing is published, when the source of any GPL-family package cannot be found. See
+# docs/SOURCE-OFFER.md and THIRD-PARTY-NOTICES.md.
 name: image
 
 on:
@@ -115,7 +122,7 @@ jobs:
       # The image's source list (every installed package and the source package it was built from), for the
       # sources job. A separate small artifact, so that job need not download the whole image.
       - name: Upload the source list
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: videoloop-sources-list-${{ env.VERSION }}
           path: out/videoloop-*.img.xz.sources.txt
@@ -133,11 +140,11 @@ jobs:
     # versions) the slower snapshot.debian.org.
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: videoloop-sources-list-${{ needs.build.outputs.version }}
           path: out
@@ -160,7 +167,7 @@ jobs:
       # failed. The parts are uploaded uncompressed (the tarballs inside are already compressed).
       - name: Upload the sources
         if: success() || failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: videoloop-sources-${{ needs.build.outputs.version }}
           path: |
@@ -201,6 +208,12 @@ jobs:
         with:
           name: videoloop-image-${{ needs.build.outputs.version }}
           path: out
+
+      # Into its own folder: the sources artifact also holds sources/<version>/*.txt, which are not release files.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: videoloop-sources-${{ needs.build.outputs.version }}
+          path: out-sources
 
       # Records, signed by GitHub, that these exact files (by SHA-256) were built by this workflow run from this
       # repository and commit. Verify a download with: gh attestation verify <file> --repo <owner>/<repo>
@@ -245,7 +258,7 @@ jobs:
             prerelease=(--prerelease)
           fi
           title="Video Loop image $VERSION"
-          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file, and that GitHub built it here with: gh attestation verify <file> --repo $GITHUB_REPOSITORY. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card."
+          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file, and that GitHub built it here with: gh attestation verify <file> --repo $GITHUB_REPOSITORY. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card. The image contains GPL and LGPL software; its complete corresponding source code is attached as videoloop-$VERSION-sources.tar.part-* (join with: cat videoloop-$VERSION-sources.tar.part-* | tar -xf -; check against videoloop-$VERSION-sources.SHA256SUMS). See THIRD-PARTY-NOTICES.md and docs/SOURCE-OFFER.md in the repository."
 
           # A release for this tag may already exist (created on the site). Upload only while it has no files: a
           # published image is never replaced (no --clobber).

@@ -32,6 +32,12 @@
 # ("-dirty" if uncommitted changes), build time, builder, base image URL and SHA-256, each copied file's SHA-256
 # and the package list. The published copy also has the finished image's uncompressed size and SHA-256, which
 # the imager checks; they cannot be inside the image without changing the bytes they describe.
+#
+# Licenses: /opt/videoloop/image-sources.txt (and <image>.sources.txt next to the .img.xz) lists every installed
+# package with the source package and version it was built from ("deploy/collect-sources.sh list"); the release
+# workflow passes it to "collect-sources.sh fetch" to publish the corresponding source. docs/SOURCE-OFFER.md goes
+# in as /opt/videoloop/SOURCE-OFFER.txt and onto the boot partition, THIRD-PARTY-NOTICES.md as
+# /opt/videoloop/THIRD-PARTY-NOTICES.md. /usr/share/doc is kept (the build checks a few copyright files).
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -118,7 +124,8 @@ done
 
 [ -f "$HOST_DIR/VideoLoopHost" ] || die "not found: $HOST_DIR/VideoLoopHost (dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o <dir>)"
 [ -f "$HOST_DIR/appsettings.json" ] || die "not found: $HOST_DIR/appsettings.json"
-for f in asound.conf videoloop.service firstboot.sh journald-videoloop.conf videoloop-boot-status.service boot-status.sh; do
+for f in asound.conf videoloop.service firstboot.sh journald-videoloop.conf videoloop-boot-status.service boot-status.sh \
+  collect-sources.sh; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
 done
 for f in docs/SOURCE-OFFER.md THIRD-PARTY-NOTICES.md; do
