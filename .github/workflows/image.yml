@@ -14,6 +14,13 @@
 #   - The build job runs with a read-only token; only the small release job, which runs no build code, can write.
 #   - Every image is published with <image>.manifest.txt: commit, base image, package list, uncompressed size and
 #     SHA-256 (see deploy/build-image.sh).
+#
+# Licenses: the image contains GPL and LGPL software (the Linux kernel, mpv, FFmpeg and more), so every release
+# also carries the corresponding source code. The "sources" job runs deploy/collect-sources.sh on the image's
+# source list (<image>.sources.txt, written by build-image.sh) and the release job attaches the result:
+# videoloop-<version>-sources.tar.part-aa, -ab, ... and videoloop-<version>-sources.SHA256SUMS. The sources job
+# fails, and so nothing is published, when the source of any GPL-family package cannot be found. See
+# docs/SOURCE-OFFER.md and THIRD-PARTY-NOTICES.md.
 name: image
 
 on:
@@ -105,9 +112,70 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      # The image's source list (every installed package and the source package it was built from), for the
+      # sources job. A separate small artifact, so that job need not download the whole image.
+      - name: Upload the source list
+        uses: actions/upload-artifact@v4
+        with:
+          name: videoloop-sources-list-${{ env.VERSION }}
+          path: out/videoloop-*.img.xz.sources.txt
+          retention-days: 7
+          if-no-files-found: error
+
+  # Downloads the source code of every package in the image (deploy/collect-sources.sh). Runs for manual builds
+  # too, so a missing source shows up before a release is tagged. It runs no code from the image, so an ordinary
+  # x86-64 runner is fine, and it starts with a clean disk: the bundle is a few GB, and packing it into parts
+  # needs that much again (the standard runner has well over 14 GB free).
+  sources:
+    needs: build
+    runs-on: ubuntu-24.04
+    # Some hundreds of source packages, a few GB, from deb.debian.org, archive.raspberrypi.com and (for older
+    # versions) the slower snapshot.debian.org.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: videoloop-sources-list-${{ needs.build.outputs.version }}
+          path: out
+
+      - name: Collect the sources
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          shopt -s nullglob
+          lists=(out/videoloop-*.img.xz.sources.txt)
+          if [ "${#lists[@]}" -ne 1 ]; then
+            echo "::error::Expected one source list; found: ${lists[*]:-nothing}"
+            exit 1
+          fi
+          df -h .
+          deploy/collect-sources.sh fetch --sources-list "${lists[0]}" --version "$VERSION" --out out
+          df -h .
+
+      # Kept with the run as well, so missing-sources.txt and sources-index.txt can be read even when the job
+      # failed. The parts are uploaded uncompressed (the tarballs inside are already compressed).
+      - name: Upload the sources
+        if: success() || failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: videoloop-sources-${{ needs.build.outputs.version }}
+          path: |
+            out/videoloop-*-sources.tar.part-*
+            out/videoloop-*-sources.SHA256SUMS
+            out/videoloop-*.img.xz.sources.txt
+            out/sources/*/sources-index.txt
+            out/sources/*/missing-sources.txt
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
   release:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, sources]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # The only job that may write: it creates the release and attaches the files.
@@ -131,6 +199,12 @@ jobs:
           name: videoloop-image-${{ needs.build.outputs.version }}
           path: out
 
+      # Into its own folder: the sources artifact also holds sources/<version>/*.txt, which are not release files.
+      - uses: actions/download-artifact@v4
+        with:
+          name: videoloop-sources-${{ needs.build.outputs.version }}
+          path: out-sources
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -144,12 +218,28 @@ jobs:
             exit 1
           fi
 
+          # The corresponding source (see "Licenses" at the top): every part, their checksums and the source
+          # list. Checked here as well, so a release never goes out with a damaged or incomplete source bundle.
+          parts=(out-sources/videoloop-"$VERSION"-sources.tar.part-*)
+          sums="out-sources/videoloop-$VERSION-sources.SHA256SUMS"
+          lists=(out-sources/videoloop-*.img.xz.sources.txt)
+          if [ "${#parts[@]}" -eq 0 ] || [ ! -f "$sums" ] || [ "${#lists[@]}" -ne 1 ]; then
+            echo "::error::Expected the source bundle parts, $sums and one .sources.txt; found: ${parts[*]:-no parts}, ${lists[*]:-no list}"
+            exit 1
+          fi
+          (cd out-sources && sha256sum -c "videoloop-$VERSION-sources.SHA256SUMS")
+          if [ "$(wc -l < "$sums")" -ne "${#parts[@]}" ]; then
+            echo "::error::$sums lists $(wc -l < "$sums") part(s), but ${#parts[@]} were downloaded"
+            exit 1
+          fi
+          files+=("${parts[@]}" "$sums" "${lists[@]}")
+
           prerelease=()
           if [[ "$VERSION" == *-* ]]; then
             prerelease=(--prerelease)
           fi
           title="Video Loop image $VERSION"
-          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card."
+          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card. The image contains GPL and LGPL software; its complete corresponding source code is attached as videoloop-$VERSION-sources.tar.part-* (join with: cat videoloop-$VERSION-sources.tar.part-* | tar -xf -; check against videoloop-$VERSION-sources.SHA256SUMS). See THIRD-PARTY-NOTICES.md and docs/SOURCE-OFFER.md in the repository."
 
           # A release for this tag may already exist, for example one created on GitHub's site before this build
           # finished. Upload into it only while it has no files: a published image is never replaced (no

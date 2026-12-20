@@ -26,6 +26,14 @@
 #   holds the finished image's uncompressed size and SHA-256, which the imager uses to check that the card is
 #   big enough before writing and that the image decompressed to exactly the published bytes. Those two values
 #   cannot be inside the image itself: writing them in would change the very bytes they describe.
+#
+# Licenses: the image also carries /opt/videoloop/image-sources.txt (and <image>.sources.txt next to the .img.xz):
+#   every installed package with the Debian source package and version it was built from, written by
+#   "deploy/collect-sources.sh list". The release workflow feeds it to "deploy/collect-sources.sh fetch" to publish
+#   the corresponding source on the same release. The written source offer (docs/SOURCE-OFFER.md) goes into the
+#   image as /opt/videoloop/SOURCE-OFFER.txt and onto the boot partition as SOURCE-OFFER.txt, with
+#   THIRD-PARTY-NOTICES.md as /opt/videoloop/THIRD-PARTY-NOTICES.md. Nothing here removes /usr/share/doc: every
+#   package's copyright file stays in the image, and the build checks a few of them are there.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -88,8 +96,11 @@ done
 
 [ -f "$HOST_DIR/VideoLoopHost" ] || die "not found: $HOST_DIR/VideoLoopHost (dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o <dir>)"
 [ -f "$HOST_DIR/appsettings.json" ] || die "not found: $HOST_DIR/appsettings.json"
-for f in asound.conf videoloop.service firstboot.sh; do
+for f in asound.conf videoloop.service firstboot.sh collect-sources.sh; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
+done
+for f in docs/SOURCE-OFFER.md THIRD-PARTY-NOTICES.md; do
+  [ -f "$REPO/$f" ] || die "not found: $REPO/$f"
 done
 
 # ----- Provenance: which source this image is built from -----
@@ -346,6 +357,23 @@ in_chroot dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' | LC_ALL=C 
 } > "$MNT/opt/videoloop/image-manifest.txt"
 chmod 0644 "$MNT/opt/videoloop/image-manifest.txt"
 
+# ----- License files and the source list (see "Licenses" at the top) -----
+# The license texts must survive: a dpkg path-exclude for /usr/share/doc (some slimmed-down images have one)
+# would have dropped the copyright files of the packages installed above. mpv and alsa-utils were installed by
+# this script, so their copyright files are the ones to check.
+for pkg in mpv alsa-utils; do
+  [ -f "$MNT/usr/share/doc/$pkg/copyright" ] || die "/usr/share/doc/$pkg/copyright is missing from the image: license texts must be kept (check /etc/dpkg/dpkg.cfg.d for a path-exclude)"
+done
+SOURCES_LIST="$WORK/image-sources.txt"
+"$REPO/deploy/collect-sources.sh" list --rootfs "$MNT" --out "$SOURCES_LIST"
+install -m 0644 "$SOURCES_LIST" "$MNT/opt/videoloop/image-sources.txt"
+# Plain-text copies, so they read the same with "less" on the Pi or in Notepad on the boot partition. The boot
+# partition (FAT, readable on any PC) gets the offer too, because it is the part of the card people actually see.
+install -m 0644 "$REPO/docs/SOURCE-OFFER.md" "$MNT/opt/videoloop/SOURCE-OFFER.txt"
+# cp, not install -m: FAT has no Unix permissions, and chmod on it can fail with "Operation not permitted".
+cp "$REPO/docs/SOURCE-OFFER.md" "$MNT/boot/firmware/SOURCE-OFFER.txt"
+install -m 0644 "$REPO/THIRD-PARTY-NOTICES.md" "$MNT/opt/videoloop/THIRD-PARTY-NOTICES.md"
+
 # ----- Clean up the chroot -----
 in_chroot apt-get clean
 rm -rf "$MNT"/var/lib/apt/lists/*
@@ -399,6 +427,8 @@ rm -f "$IMG"
   cat "$MANIFEST_PACKAGES"
 } > "$OUT/$NAME.manifest.txt"
 rm -f "$MANIFEST_HEAD" "$MANIFEST_PACKAGES"
+# The source list next to the image, for deploy/collect-sources.sh fetch (and as a release file).
+mv -f "$SOURCES_LIST" "$OUT/$NAME.sources.txt"
 
 echo "Done: $OUT/$NAME"
 cat "$OUT/$NAME.sha256"
