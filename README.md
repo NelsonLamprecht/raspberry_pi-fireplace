@@ -2,7 +2,7 @@
 
 Turn a Raspberry Pi 4B into a single-purpose video loop player: on boot it plays one video full screen on a loop on the HDMI output, with sound, and nothing else.
 
-Use any video clip you have the rights to: one you filmed yourself, or one with a free licence, such as from [Pexels](https://www.pexels.com/videos/). A small C# tool prepares it for the Pi: it blends the end into the start so the loop has no visible jump, converts it to 1080p H.264, and keeps the clip's own sound looped with the same cross-fade. The Pi then runs a small .NET host from boot that plays it with `mpv` straight to the screen, with no desktop, and restarts the player if it ever stops.
+Start from any video clip. A small C# tool prepares it for the Pi: it blends the end into the start so the loop has no visible jump, converts it to 1080p H.264, and keeps the clip's own sound looped with the same cross-fade. The Pi then runs a small .NET host from boot that plays it with `mpv` straight to the screen, with no desktop, and restarts the player if it ever stops.
 
 ```bash
 # 1. on your PC (needs the .NET SDK and ffmpeg); output goes to out/, which git ignores
