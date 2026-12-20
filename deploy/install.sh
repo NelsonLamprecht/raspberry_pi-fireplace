@@ -22,7 +22,26 @@ id videoloop >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin
 usermod -aG video,render,audio,input,tty videoloop
 
 install -d /opt/videoloop
-install -m 0644 "$VIDEO" /opt/videoloop/video.mkv
+# The video is large (often close to 1 GB) and is read from the slow FAT boot partition on first boot, so
+# show dd's live byte count where someone can see it:
+#   - run by hand in a terminal: on that terminal (stderr);
+#   - first boot (no terminal): on the Pi's screen, VIDEOLOOP_TTY (default /dev/tty1), if it can be opened;
+#   - otherwise: no progress at all.
+# conv=fsync: dd only finishes once the data is really on the card. The copy goes to a temporary name and is
+# then renamed, so a running player never sees a half-written file (as with "install", which this replaces).
+TTY="${VIDEOLOOP_TTY:-/dev/tty1}"
+VIDEO_TMP=/opt/videoloop/video.mkv.tmp
+if [ -t 2 ]; then
+  dd if="$VIDEO" of="$VIDEO_TMP" bs=4M conv=fsync status=progress
+elif { : 2>/dev/null >> "$TTY"; } 2>/dev/null; then
+  # Progress and dd's own messages go to the screen only, so say in the log if it failed.
+  dd if="$VIDEO" of="$VIDEO_TMP" bs=4M conv=fsync status=progress 2>>"$TTY" || { echo "ERROR: copying the video failed" >&2; exit 1; }
+  printf '\n' 2>/dev/null >> "$TTY" || true
+else
+  dd if="$VIDEO" of="$VIDEO_TMP" bs=4M conv=fsync status=none
+fi
+chmod 0644 "$VIDEO_TMP"
+mv -f "$VIDEO_TMP" /opt/videoloop/video.mkv
 install -m 0755 "$HOST" /opt/videoloop/VideoLoopHost
 if [ ! -f /opt/videoloop/appsettings.json ] && [ -f "$HERE/appsettings.json" ]; then
   install -m 0644 "$HERE/appsettings.json" /opt/videoloop/appsettings.json

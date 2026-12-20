@@ -26,6 +26,57 @@ status() {
   printf '\n[Video Loop] %s\n' "$*" 2>/dev/null > /dev/tty1 || true
 }
 
+# Where the screen-only progress goes. A variable so the progress code can be tested against a plain file
+# (VIDEOLOOP_TTY=/tmp/x); exported so install.sh shows the video copy on the same screen.
+TTY="${VIDEOLOOP_TTY:-/dev/tty1}"
+export VIDEOLOOP_TTY="$TTY"
+
+# Live progress for apt. Reads apt's machine-readable status lines (apt-get -o APT::Status-Fd=3) on stdin
+# and keeps one self-overwriting line up to date on the screen, for example
+#   [Video Loop] Installing packages:  42%  Unpacking libavcodec61 (arm64)
+# Only "pmstatus:<package>[:<arch>]:<percent>:<description>" lines are used (the install itself); download
+# ("dlstatus") and other lines are skipped. These lines go only to the screen, never to the log, which
+# would otherwise fill with hundreds of carriage-return updates. Always returns 0 and never fails: a
+# missing screen just means nothing is shown. ">>" (append) makes no difference on a real terminal but keeps
+# every update when TTY points at a plain file for testing.
+progress_reader() {
+  local label="$1" line pct desc shown=0
+  while IFS= read -r line; do
+    # Package, optional architecture (cannot start with a digit), integer part of the percent, description.
+    if [[ "$line" =~ ^pmstatus:[^:]*(:[^:0-9][^:]*)?:([0-9]+)(\.[0-9]*)?:(.*)$ ]]; then
+      pct="${BASH_REMATCH[2]}"
+      desc="${BASH_REMATCH[4]}"
+      printf '\r[Video Loop] %s: %3d%%  %-40.40s' "$label" "$pct" "$desc" 2>/dev/null >> "$TTY" || true
+      shown=1
+    fi
+  done
+  # Finish the line so the next status line starts cleanly.
+  if [ "$shown" -eq 1 ]; then
+    printf '\n' 2>/dev/null >> "$TTY" || true
+  fi
+  return 0
+}
+
+# Run an apt-get command (passed as arguments, including -o APT::Status-Fd=3) with its status lines fed to
+# progress_reader. apt's normal output and errors still go to stdout/stderr (the log), and the function
+# returns apt's own exit status. Process substitution is used instead of a pipe so a stray child process
+# that keeps fd 3 open can never make the setup wait forever; the reader is given at most 2 seconds to
+# draw its last line.
+apt_with_progress() {
+  local label="$1" rc=0 reader
+  shift
+  "$@" 3> >(progress_reader "$label") || rc=$?
+  # $! is the reader's process id (bash 4.4 and later); if it is not set, just carry on.
+  reader="${!:-}"
+  if [ -n "$reader" ]; then
+    for _ in $(seq 1 20); do
+      kill -0 "$reader" 2>/dev/null || break
+      sleep 0.1
+    done
+  fi
+  return "$rc"
+}
+
 # The green activity LED: "ACT" on a Pi 4 with a current kernel, "led0" on older kernels. Empty if neither
 # exists (for example in a container), in which case the led_* functions do nothing.
 LED=""
@@ -150,7 +201,7 @@ if compgen -G "$HERE/debs/*.deb" >/dev/null && [ -f "$HERE/debs/Packages" ]; the
   # list and fail with "Internal Error, Pathname to install is not absolute" (seen with apt 2.8). It is not
   # needed either: the list above names only the local folder, so apt has nothing to download from and
   # fails loudly if a package is missing.
-  if ! { apt-get "${APT_LOCAL[@]}" -qq update && apt-get "${APT_LOCAL[@]}" install -y --no-install-recommends mpv alsa-utils; }; then
+  if ! { apt-get "${APT_LOCAL[@]}" -qq update && apt_with_progress "Installing packages" apt-get "${APT_LOCAL[@]}" -o APT::Status-Fd=3 install -y --no-install-recommends mpv alsa-utils; }; then
     # A bundled package was missing or would not install. Try once more from the network, in case the
     # Pi has one; otherwise stop here so the log says exactly why the player is not there.
     # First list what apt would still have to download (one "'URL' file size hash" line each), so the log
@@ -159,7 +210,7 @@ if compgen -G "$HERE/debs/*.deb" >/dev/null && [ -f "$HERE/debs/Packages" ]; the
     apt-get "${APT_LOCAL[@]}" install --print-uris -qq --no-install-recommends mpv alsa-utils || true
     rm -rf "$LOCAL_REPO" "$LOCAL_LIST"
     echo "Trying once more online..."
-    if ! { apt-get update && apt-get install -y --no-install-recommends mpv alsa-utils; }; then
+    if ! { apt-get update && apt_with_progress "Installing packages" apt-get -o APT::Status-Fd=3 install -y --no-install-recommends mpv alsa-utils; }; then
       echo "ERROR: the bundled packages did not install and there is no network to download them." >&2
       exit 1
     fi
