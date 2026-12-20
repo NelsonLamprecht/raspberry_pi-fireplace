@@ -19,6 +19,12 @@ sha256sum -c videoloop-<version>-sources.SHA256SUMS
 cat videoloop-<version>-sources.tar.part-* | tar -xf -
 ```
 
+The `SHA256SUMS` and `.sources.txt` carry a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations), signed by GitHub, that the release workflow of this repository made them. Check that before trusting the `SHA256SUMS`, with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify videoloop-<version>-sources.SHA256SUMS --repo NelsonLamprecht/videoloop-raspberrypi
+```
+
 The unpacked folder has a `README.txt` explaining its layout. Unpack one package with `dpkg-source -x pool/<source>/<version>/<source>_<version>.dsc` (from the `dpkg-dev` package).
 
 The bundle is put together by [`deploy/collect-sources.sh`](../deploy/collect-sources.sh) in the release workflow, which refuses to publish a release when the source of any GPL-family package is missing.

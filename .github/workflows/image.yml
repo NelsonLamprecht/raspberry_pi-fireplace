@@ -217,12 +217,15 @@ jobs:
 
       # Records, signed by GitHub, that these exact files (by SHA-256) were built by this workflow run from this
       # repository and commit. Verify a download with: gh attestation verify <file> --repo <owner>/<repo>
-      - name: Attest the image and its manifest
+      # The source parts themselves are not attested: SHA256SUMS pins each part, so attesting it covers them.
+      - name: Attest the image, its manifest and the source checksums
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             out/videoloop-*.img.xz
             out/videoloop-*.img.xz.manifest.txt
+            out-sources/videoloop-${{ needs.build.outputs.version }}-sources.SHA256SUMS
+            out-sources/videoloop-*.img.xz.sources.txt
 
       - name: Publish the release
         env:

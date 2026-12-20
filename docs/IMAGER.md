@@ -193,13 +193,13 @@ deploy/latest-base-image.sh --write   # overwrite deploy/base-image.env; then co
 
 ### Checking a release image
 
-Every release image and its manifest carry a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): a record, signed by GitHub, that those exact bytes were built by this repository's `image` workflow from a given commit. With the [GitHub CLI](https://cli.github.com/):
+Every release image, its manifest, the source bundle's `videoloop-<version>-sources.SHA256SUMS` and the `.sources.txt` carry a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): a record, signed by GitHub, that those exact bytes were built by this repository's `image` workflow from a given commit. With the [GitHub CLI](https://cli.github.com/):
 
 ```bash
 gh attestation verify videoloop-1.0.0-2025-05-13-arm64-lite.img.xz --repo NelsonLamprecht/videoloop-raspberrypi
 ```
 
-It prints the workflow, the commit and the tag the file was built from, and fails for a file that was not built there (or was changed afterwards). The same works for the `.manifest.txt`.
+It prints the workflow, the commit and the tag the file was built from, and fails for a file that was not built there (or was changed afterwards). The same works for the `.manifest.txt`, the `.sources.txt` and the `-sources.SHA256SUMS`; the source parts are not attested one by one, but once the `SHA256SUMS` verifies, `sha256sum -c` on it vouches for every part (see [SOURCE-OFFER.md](SOURCE-OFFER.md)).
 
 ### Who can publish an image
 
