@@ -11,6 +11,9 @@ namespace VideoLoop.Host;
 /// </summary>
 internal sealed class PlayerOptionsValidator : IValidateOptions<PlayerOptions>
 {
+    /// <summary>4 KB: a few dozen event lines, the least that still makes the event log useful.</summary>
+    public const long MinEventsLogBytes = 4096;
+
     public ValidateOptionsResult Validate(string? name, PlayerOptions o)
     {
         var problems = new List<string>();
@@ -59,6 +62,12 @@ internal sealed class PlayerOptionsValidator : IValidateOptions<PlayerOptions>
         if (!(o.StableAfterSeconds >= 0))
         {
             problems.Add($"Player:StableAfterSeconds must be 0 or more (it is {o.StableAfterSeconds}).");
+        }
+
+        // Below one line or so the file would rotate on every event and keep almost nothing.
+        if (o.EventsLogMaxBytes < MinEventsLogBytes)
+        {
+            problems.Add($"Player:EventsLogMaxBytes must be at least {MinEventsLogBytes} (it is {o.EventsLogMaxBytes}).");
         }
 
         return problems.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(problems);

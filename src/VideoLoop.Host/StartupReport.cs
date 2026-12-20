@@ -37,8 +37,7 @@ internal sealed class StartupReport : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        var version = typeof(StartupReport).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
-        _log.LogInformation("Video Loop host {Version} starting. Image: {ImageCommit}.", version, ImageCommit());
+        _log.LogInformation("Video Loop host {Version} starting. Image: {ImageCommit}.", HostVersion(), ImageCommit());
 
         // The options hold no secrets (paths, volume, timings), so they are logged in full.
         _log.LogInformation("Player settings: {Settings}", JsonSerializer.Serialize(_o));
@@ -66,6 +65,12 @@ internal sealed class StartupReport : BackgroundService
         {
             _log.LogWarning("Video {Path}: could not be read to work out its SHA-256: {Message}", _o.VideoPath, e.Message);
         }
+    }
+
+    /// <summary>The host's version and commit ("0.1.0+&lt;commit&gt;", stamped by Directory.Build.props).</summary>
+    internal static string HostVersion()
+    {
+        return typeof(StartupReport).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
     }
 
     /// <summary>The "commit: ..." value from the image manifest, or a note saying why there is none.</summary>

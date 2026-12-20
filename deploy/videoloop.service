@@ -35,5 +35,45 @@ ExecStart=/opt/videoloop/VideoLoopHost
 Restart=always
 RestartSec=3
 
+# The player's event log on the boot partition (EventsLogPath in appsettings.json; see docs/VIDEO.md). The
+# host runs as videoloop, which cannot write to the FAT boot partition (owned by root), so systemd, as root,
+# opens exactly these two files and hands them to the host (named file descriptors, systemd 253 and newer, as in
+# Raspberry Pi OS Trixie). Nothing else on the boot partition becomes writable. "graceful": a missing file is
+# skipped instead of stopping the service (firstboot.sh creates both); the host then logs that the event log is
+# off. "append": every write goes to the end of events.log. Older systemd ignores these lines with a warning.
+OpenFile=/boot/firmware/videoloop/events.log:videoloop-events:append,graceful
+OpenFile=/boot/firmware/videoloop/events.log.1:videoloop-events-old:graceful
+
+# ----- Sandboxing -----
+# Only options that cannot get in the way of the screen (DRM/KMS under /dev/dri), the sound (ALSA under
+# /dev/snd) or the tty1 session are used. Deliberately NOT set, because each can break exactly those:
+# ProtectSystem=strict, CapabilityBoundingSet, DeviceAllow/PrivateDevices and RestrictAddressFamilies.
+# Not yet tested on a Pi: if the player stops working, comment these out one at a time to find the culprit.
+#
+# Neither the host nor mpv (or anything they start) can gain privileges through setuid programs or file
+# capabilities.
+NoNewPrivileges=yes
+# A private /tmp and /var/tmp. Nothing here uses them to talk to other programs: mpv's control socket is in
+# /run/videoloop (RuntimeDirectory above), not in /tmp.
+PrivateTmp=yes
+# /home, /root and /run/user are invisible. Nothing reads a home folder: mpv runs with --no-config, and the
+# video and settings are in /opt/videoloop.
+ProtectHome=yes
+# /proc/sys and the kernel's tunables under /sys are read-only; the player only reads devices, never tunes the
+# kernel.
+ProtectKernelTunables=yes
+# No loading kernel modules (the sound and video drivers are loaded at boot, before the player starts).
+ProtectKernelModules=yes
+# The cgroup tree (/sys/fs/cgroup) is read-only.
+ProtectControlGroups=yes
+# No creating setuid or setgid files.
+RestrictSUIDSGID=yes
+# Memory cap for the host and mpv together. A 1080p H.264 or HEVC loop normally needs a few hundred MB (mpv's
+# decoder and frame buffers plus about 50 MB for the host); the GPU's own memory (CMA) is not counted here.
+# 768 MB leaves ample headroom on every Pi 4 (1 GB and up) and stops a leak before it eats the RAM the
+# read-only overlay keeps / in, which would freeze the whole Pi. Hitting the cap kills the player, and
+# Restart=always above starts it again.
+MemoryMax=768M
+
 [Install]
 WantedBy=multi-user.target

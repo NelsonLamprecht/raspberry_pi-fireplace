@@ -27,6 +27,11 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.Systemd" Version="$(HostingVersion)" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Lets the tests reach the internal restart backoff and event log without making them public. -->
+    <InternalsVisibleTo Include="VideoLoop.Host.Tests" />
+  </ItemGroup>
+
   <!-- `dotnet publish -r linux-arm64` gives one self-contained file: the Pi needs no .NET installed. -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
     <SelfContained>true</SelfContained>

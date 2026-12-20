@@ -18,6 +18,10 @@ builder.Services.AddOptions<PlayerOptions>()
     .ValidateOnStart();
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<PlayerOptions>, PlayerOptionsValidator>();
 
+// Player starts, restarts and failures, also written to a small file on the boot partition that survives power
+// cuts (the journal is kept in RAM). See EventLog.
+builder.Services.AddSingleton<EventLog>();
+
 // One record per start in the log: host version, image commit, settings, and the video's size and SHA-256.
 builder.Services.AddHostedService<StartupReport>();
 builder.Services.AddHostedService<MpvSupervisor>();
