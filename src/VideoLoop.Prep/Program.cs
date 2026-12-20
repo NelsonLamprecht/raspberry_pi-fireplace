@@ -23,6 +23,25 @@ namespace VideoLoop.Prep;
 /// </summary>
 internal static class Program
 {
+    /// <summary>
+    /// AAC at 192 kbit/s for the stereo sound: well above the point (about 128 kbit/s for stereo AAC) where most
+    /// listeners stop hearing a difference, and still tiny next to the video's several Mbit/s.
+    /// </summary>
+    internal const string AudioBitrate = "192k";
+
+    /// <summary>
+    /// 48 kHz sample rate: what HDMI audio and TVs run at natively, so the Pi sends it without resampling. The audio
+    /// loop filter (AudioLoopFilter) resamples to the same rate first, so the cross-fade is cut at exact samples.
+    /// </summary>
+    internal const int AudioSampleRate = 48000;
+
+    /// <summary>
+    /// Containers in the MP4 family, the only ones the "-movflags +faststart" muxer option applies to (it moves
+    /// the index, the "moov" atom, to the front so playback can start before the whole file is read). Matroska
+    /// (.mkv, the default) keeps its index in a different way and ignores the option.
+    /// </summary>
+    internal static readonly string[] Mp4FamilyExtensions = [".mp4", ".m4v", ".mov"];
+
     private static int Main(string[] args)
     {
         Opt o;
@@ -163,7 +182,12 @@ internal static class Program
         args2.AddRange(new[] { "-map", "[v]" });
         if (audioMap.Length > 0)
         {
-            args2.AddRange(new[] { "-map", audioMap, "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2" });
+            // "-ac 2": stereo, which every TV takes over HDMI. See AudioBitrate and AudioSampleRate for the numbers.
+            args2.AddRange(new[]
+            {
+                "-map", audioMap, "-c:a", "aac", "-b:a", AudioBitrate,
+                "-ar", AudioSampleRate.ToString(CultureInfo.InvariantCulture), "-ac", "2",
+            });
         }
         else
         {
@@ -208,8 +232,7 @@ internal static class Program
             });
         }
 
-        // Shared settings: quality (CRF), peak bitrate, a keyframe every 2 seconds, and "faststart", which puts the
-        // index at the front so playback begins at once.
+        // Shared settings: quality (CRF), peak bitrate and a keyframe every 2 seconds.
         //
         // -bufsize is the size of the decoder's buffer (the VBV) that the peak is measured against. Twice the peak
         // means the buffer holds about two seconds' worth of data at the peak rate: short bursts, such as the
@@ -221,12 +244,32 @@ internal static class Program
             "-preset", o.Preset, "-crf", o.EffectiveCrf.ToString(CultureInfo.InvariantCulture),
             "-maxrate", Bitrate.ToFfmpeg(peak), "-bufsize", Bitrate.ToFfmpeg(peak * 2),
             "-g", ((int)Math.Round(fps * 2)).ToString(CultureInfo.InvariantCulture),
-            "-movflags", "+faststart", "-shortest", o.Out,
         });
+
+        // Repeatable output: the same source and options give the same bytes on another run (with the same ffmpeg
+        // build). "bitexact" stops ffmpeg writing its own version string into the file and the streams (the
+        // "encoder" tags), which would otherwise change the file whenever ffmpeg is updated, and makes the encoders
+        // avoid non-deterministic shortcuts. -fflags applies to the container, -flags:v and -flags:a to the video and
+        // sound encoders; the latter only when there is a sound track for it to apply to.
+        args2.AddRange(new[] { "-fflags", "+bitexact", "-flags:v", "+bitexact" });
+        if (audioMap.Length > 0)
+        {
+            args2.AddRange(new[] { "-flags:a", "+bitexact" });
+        }
+
+        // "faststart" moves the MP4 index to the front so playback begins at once; only MP4-family files have one
+        // to move (see Mp4FamilyExtensions), so it is only asked for there.
+        if (UsesFaststart(o.Out))
+        {
+            args2.AddRange(new[] { "-movflags", "+faststart" });
+        }
+
+        args2.AddRange(new[] { "-shortest", o.Out });
 
         // ffmpeg does not create folders: with "--out out/loop.mkv" on a fresh clone (out/ is not in git) it would
         // fail with "No such file or directory" after the probe, so the output's folder is made here first. ffmpeg
-        // writes only this one file (+faststart rewrites it in place), so no other folder is needed.
+        // writes only this one file (for an MP4 with +faststart it rewrites that same file in a second pass), so no
+        // other folder is needed.
         try
         {
             EnsureOutputFolder(o.Out);
@@ -259,7 +302,27 @@ internal static class Program
 
         long size = new FileInfo(o.Out).Length;
         Console.WriteLine($"Done: {Path.GetFullPath(o.Out)}  ({size / 1048576.0:F0} MB, {outSeconds:F1} s, loops seamlessly)");
+
+        // The record of how this file was made, next to it as <out>.json (see PrepRecord). The video is already
+        // finished, so a failure here is only a warning.
+        try
+        {
+            var chosen = new PrepRecord.Chosen(fps, fpsExpr, o.EffectiveCrf, peak, peakReason, audioMode, span.Start, outSeconds, outFrames, f);
+            string recordPath = PrepRecord.Write(o, chosen, args2, PrepRecord.FfmpegVersion(o.Ffmpeg));
+            Console.WriteLine($"Record: {Path.GetFullPath(recordPath)}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Warning: the video is fine, but its record ({o.Out}.json) could not be written: {e.Message}");
+        }
+
         return 0;
+    }
+
+    /// <summary>True when <paramref name="outPath"/> is an MP4-family file, for which "+faststart" is used.</summary>
+    internal static bool UsesFaststart(string outPath)
+    {
+        return Mp4FamilyExtensions.Contains(Path.GetExtension(outPath), StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -293,7 +356,7 @@ internal static class Program
     private static string AudioLoopFilter(string input, double tf, double tnf, double tn)
     {
         return
-            $"{input}aresample=48000,asplit=3[x][y][z];" +
+            $"{input}aresample={AudioSampleRate},asplit=3[x][y][z];" +
             $"[x]atrim=start={Num(tf)}:end={Num(tnf)},asetpts=PTS-STARTPTS[ahead];" +
             $"[y]atrim=start={Num(tnf)}:end={Num(tn)},asetpts=PTS-STARTPTS,afade=t=out:st=0:d={Num(tf)}:curve=qsin[atail];" +
             $"[z]atrim=start=0:end={Num(tf)},asetpts=PTS-STARTPTS,afade=t=in:st=0:d={Num(tf)}:curve=qsin[apre];" +
@@ -514,14 +577,14 @@ internal sealed class Opt
         VideoLoopPrep - turn a video into a seamless, Pi-friendly 1080p H.264 or HEVC loop
 
           --input FILE|URL     the clip to prepare (required). A file you downloaded, or a direct video URL
-          --out FILE.mkv       result (default video.mkv)
+          --out FILE.mkv       result (default video.mkv). A record of how it was made goes next to it as FILE.mkv.json
           --fade N             seconds of cross-dissolve at the loop point (default 2)
           --length TIME        length of the finished loop, such as 600, 90.5, 10m, 1m30s, 1h, 10:00 or 1:00:00.
                                Reads TIME plus the --fade seconds of the clip. Default: the whole clip
           --start TIME         where in the clip to begin, in the same forms (default 0, the beginning)
           --audio MODE         keep (default): keep the clip's own sound, looped with the same cross-fade
                                (a clip without sound gives a silent loop)   none: drop the sound
-          --size WxH           output size (default 1920x1080; the picture is scaled and cropped to fill it)
+          --size WxH           output size, two even numbers (default 1920x1080; the picture is scaled and cropped to fill it)
           --fps N              output frame rate. Default: the clip's own rate, at most 60 fps for 1080p or smaller
                                (portrait 1080x1920 too) and at most 30 fps for bigger sizes
           --codec NAME         h264 (default): plays everywhere   hevc: H.265, a smaller file at the same quality
@@ -585,9 +648,7 @@ internal sealed class Opt
 
                     break;
                 case "--size":
-                    var p = Next().ToLowerInvariant().Split('x');
-                    o.Width = int.Parse(p[0], inv);
-                    o.Height = int.Parse(p[1], inv);
+                    (o.Width, o.Height) = ParseSize(Next());
                     break;
                 case "--fps":
                     o.Fps = double.Parse(Next(), inv);
@@ -642,6 +703,30 @@ internal sealed class Opt
         }
 
         return o;
+    }
+
+    /// <summary>
+    /// Reads "--size WIDTHxHEIGHT", such as 1920x1080 or 1080x1920. Both numbers must be positive and even: the
+    /// output is 4:2:0 (yuv420p), which stores colour at half the width and half the height, so the encoders
+    /// refuse odd sizes, and saying so here is clearer than ffmpeg's error after the probe.
+    /// </summary>
+    internal static (int Width, int Height) ParseSize(string text)
+    {
+        const string Example = "--size must be WIDTHxHEIGHT with two even numbers, such as 1920x1080";
+        var parts = text.Trim().ToLowerInvariant().Split('x');
+        if (parts.Length != 2
+            || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int width)
+            || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out int height))
+        {
+            throw new ArgumentException($"{Example} (got '{text}').");
+        }
+
+        if (width <= 0 || height <= 0 || width % 2 != 0 || height % 2 != 0)
+        {
+            throw new ArgumentException($"{Example} (got '{text}': both must be more than 0 and even).");
+        }
+
+        return (width, height);
     }
 
     /// <summary>Reads a time for <paramref name="option"/>, putting the option name in front of any error.</summary>
