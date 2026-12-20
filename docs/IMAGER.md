@@ -68,7 +68,7 @@ Every card can be traced to the exact commit, image, package set, video and sett
 
 | Record | Where | What it says |
 | --- | --- | --- |
-| Image manifest | `<image>.manifest.txt` on the GitHub release, and `/opt/videoloop/image-manifest.txt` inside the image | The git commit the image was built from (`-dirty` if the tree had uncommitted changes), `ci` or `local` build and a link to the Actions run, build time, the Raspberry Pi OS base image's URL and SHA-256, the SHA-256 of each Video Loop file copied in (host program, first-boot script, service), and every installed package with its version. The release copy also has the image's uncompressed size and SHA-256. |
+| Image manifest | `<image>.manifest.txt` on the GitHub release, and `/opt/videoloop/image-manifest.txt` inside the image | The git commit the image was built from (`-dirty` if the tree had uncommitted changes), `ci` or `local` build and a link to the Actions run, build time, the Raspberry Pi OS base image's URL, SHA-256s, release date and whether it was the latest or a pinned one (see [The base image](#the-base-image)), the SHA-256 of each Video Loop file copied in (host program, first-boot script, service), and every installed package with its version. The release copy also has the image's uncompressed size and SHA-256. |
 | Card provenance | `videoloop/provenance.json` on the boot partition, `/opt/videoloop/provenance.json` on the Pi, and `out/cards/<UTC time>-<hostname>.json` on the PC that wrote it | The imager's version and commit, when the card was written (UTC), the release tag, download URL and SHA-256s of the image and the commit it was built from, the video's file name, size and SHA-256, which checks ran, and every imager setting. Secrets are never in it: the Wi-Fi password, the login password and the SSH keys are only marked `set` or `not set`. Paths on your PC (the cache folder, SSH key paths, folders) are left out. |
 | First-boot log | `videoloop/firstboot-log.txt` on the boot partition, `/var/log/videoloop-firstboot.log` on the Pi | The manifest's commit line, the card provenance and what the first boot did |
 | Overlay check | `videoloop/boot2-status.txt` on the boot partition | Written once, on the boot after the first boot: whether `/` is the read-only overlay (`findmnt /`, `raspi-config`) and whether the player is running |
@@ -120,9 +120,9 @@ Changes made while the overlay is on are lost at the next restart, and copying a
 
 ## Building the image
 
-The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which first runs the tests, then `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the Raspberry Pi OS Lite (64-bit) image pinned in `deploy/base-image.env` (see [Pinning the base image](#pinning-the-base-image)), installs mpv, alsa-utils, overlayroot (for the [read-only overlay](#read-only-overlay)), `VideoLoopHost` and the first-boot script, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256` and `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)).
+The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which first runs the tests, then `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the latest Raspberry Pi OS Lite (64-bit) image, or the one pinned in `deploy/base-image.env` (see [The base image](#the-base-image)), installs mpv, alsa-utils, overlayroot (for the [read-only overlay](#read-only-overlay)), `VideoLoopHost` and the first-boot script, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256`, `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)) and `.base-image.env`.
 
-- **A release:** merge the change into `main`, then push a tag `image-vX.Y.Z` on a commit that is on `main` (for example `git tag image-v1.0.0 origin/main && git push origin image-v1.0.0`). The workflow attaches the image, its `.sha256` and its `.manifest.txt` to a GitHub release with that tag, and the imager picks it up from then on (or pin it with `ImageTag`). A tag containing `-` (for example `image-v1.0.0-rc1`) becomes a prerelease, which the imager ignores unless pinned, so it is a safe way to test. The release is refused when the tag's commit is not on `main`, and when the release already has files: a published image is never replaced. To publish again on purpose, delete the release on GitHub (cards already written still name the old SHA-256 in their provenance) or, better, tag a new version.
+- **A release:** merge the change into `main`, then push a tag `image-vX.Y.Z` on a commit that is on `main` (for example `git tag image-v1.0.0 origin/main && git push origin image-v1.0.0`). The workflow attaches the image, its `.sha256`, its `.manifest.txt` and its `.base-image.env` to a GitHub release with that tag, and the imager picks it up from then on (or pin it with `ImageTag`). A tag containing `-` (for example `image-v1.0.0-rc1`) becomes a prerelease, which the imager ignores unless pinned, so it is a safe way to test. The release is refused when the tag's commit is not on `main`, and when the release already has files: a published image is never replaced. To publish again on purpose, delete the release on GitHub (cards already written still name the old SHA-256 in their provenance) or, better, tag a new version.
 - **A test build:** run the workflow by hand (Actions > image > Run workflow). The image is kept as a build artifact for 7 days instead of a release; download it and pass it with `--os-image`. The Run workflow button only appears once `image.yml` is on the default branch (`main`).
 - **On your own machine:** on arm64 Linux, or on x86-64 Linux with `qemu-user-static` (binfmt for aarch64) set up:
 
@@ -135,26 +135,25 @@ The image is built by the GitHub Actions workflow `.github/workflows/image.yml`,
 
 The build stops rather than produce an image that would fail quietly on the Pi: it checks that `overlayroot` is inside `/boot/firmware/initramfs8` (and `initramfs_2712` when present), the initramfs files the Pi's firmware actually loads, so the read-only overlay really comes up.
 
-### Pinning the base image
+### The base image
 
-`deploy/base-image.env` pins the Raspberry Pi OS Lite (64-bit) image every build starts from: its download URL, the SHA-256 of the `.img.xz`, its release date and, when published, the SHA-256 of the decompressed image. Two builds of the same commit therefore start from the same bytes, and moving to a newer Raspberry Pi OS is a reviewed commit, not something that happens on the day of a build. The manifest says which way the base was chosen (`base-image-mode: pinned`, `latest` or `local`) and whether it was checked (`base-image-verified`). While the file still holds `PLACEHOLDER` values, the build stops with an explanation.
+Nothing has to be prepared before a build: while `deploy/base-image.env` pins nothing (its values are empty, as committed), `deploy/build-image.sh` looks up the latest Raspberry Pi OS Lite (64-bit) image in Raspberry Pi's OS list (the one Raspberry Pi Imager uses) through `deploy/latest-base-image.sh`, downloads it and checks it against its published SHA-256 (and, when published, the SHA-256 of the decompressed image). The committed file is never changed by a build.
 
-To fill it in, or to move to a newer Raspberry Pi OS, use the **Update base image** workflow (`.github/workflows/base-image.yml`); nothing needs to run on your PC:
+Every image records the base it was built from, whichever way it was chosen:
 
-1. On GitHub, open **Actions > Update base image > Run workflow** (on the default branch) and click **Run workflow**.
-2. It reads Raspberry Pi's OS list (the one Raspberry Pi Imager uses; only the small list, not the image) through `deploy/latest-base-image.sh`. If the pinned image is already the newest, the run ends with the notice "base image already current". Otherwise it opens a pull request "Update pinned Raspberry Pi OS base image (<date>)" whose description lists the old and new values.
-3. Review and merge that pull request. Pull requests opened by GitHub Actions do not start the `ci` checks by themselves; if `main` requires them, close and reopen the pull request to run them.
+- its manifest has `base-image-mode` (`latest`, `pinned` or `local`), `base-image-verified`, `base-image-url`, `base-image-sha256`, `base-release-date` and `base-extract-sha256`;
+- `<image>.base-image.env`, published on the release next to the image (and attested with it), holds those values in the format of `deploy/base-image.env`.
 
-The workflow runs only when started by hand; there is no schedule, so the base image changes only when you ask for it. Running it again while its pull request is still open updates that pull request rather than opening a second one. It needs one repository setting: **Settings > Actions > General > Workflow permissions**, tick **Allow GitHub Actions to create and approve pull requests** and click **Save**. Without it the run fails with an error naming that setting, but still pushes the branch `automation/base-image`, so you can open the pull request by hand from the link it prints.
+To rebuild an image from exactly the same base, copy its `.base-image.env` over `deploy/base-image.env` and commit it. From then on every build starts from that image, checks it against those SHA-256s and records `base-image-mode: pinned`; two builds of the same commit start from the same bytes. To pin whatever is latest today instead, run `deploy/latest-base-image.sh --write` and commit the result. Empty the four values again to go back to the latest image. A file with only some of the values filled in stops the build with an explanation.
 
-Locally, on Linux, macOS or Git Bash on Windows with `curl` and `jq` (on Windows: `winget install jqlang.jq`, then open a new Git Bash):
+`deploy/latest-base-image.sh` runs on Linux, macOS or Git Bash on Windows with `curl` and `jq` (on Windows: `winget install jqlang.jq`, then open a new Git Bash):
 
 ```bash
-deploy/latest-base-image.sh           # print the new base-image.env
-deploy/latest-base-image.sh --write   # overwrite deploy/base-image.env; then commit it
+deploy/latest-base-image.sh           # print a base-image.env pinning the latest image
+deploy/latest-base-image.sh --write   # overwrite deploy/base-image.env with it; then commit it
 ```
 
-`sudo deploy/build-image.sh ... --latest` builds from the current image without pinning it (it uses the same script to pick it) and prints the lines that would pin it.
+`sudo deploy/build-image.sh ... --latest` uses the latest image even when `deploy/base-image.env` pins one.
 
 ### Building in WSL
 
@@ -189,17 +188,17 @@ deploy/latest-base-image.sh --write   # overwrite deploy/base-image.env; then co
    sudo deploy/build-image.sh --host artifacts/pi --out out --version 1.0.0-local
    ```
 
-   The image, its `.sha256` and its `.manifest.txt` land in `out/` in the repository (ignored by git). From Windows they are at `\\wsl$\Ubuntu-24.04\home\<you>\videoloop-raspberrypi\out`; pass the `.img.xz` to the imager with `--os-image`, and it finds the `.sha256` next to it.
+   The image, its `.sha256`, its `.manifest.txt` and its `.base-image.env` land in `out/` in the repository (ignored by git). From Windows they are at `\\wsl$\Ubuntu-24.04\home\<you>\videoloop-raspberrypi\out`; pass the `.img.xz` to the imager with `--os-image`, and it finds the `.sha256` next to it.
 
 ### Checking a release image
 
-Every release image, its manifest, the source bundle's `videoloop-<version>-sources.SHA256SUMS` and the `.sources.txt` carry a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): a record, signed by GitHub, that those exact bytes were built by this repository's `image` workflow from a given commit. With the [GitHub CLI](https://cli.github.com/):
+Every release image, its manifest, its `.base-image.env`, the source bundle's `videoloop-<version>-sources.SHA256SUMS` and the `.sources.txt` carry a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): a record, signed by GitHub, that those exact bytes were built by this repository's `image` workflow from a given commit. With the [GitHub CLI](https://cli.github.com/):
 
 ```bash
 gh attestation verify videoloop-1.0.0-2025-05-13-arm64-lite.img.xz --repo NelsonLamprecht/videoloop-raspberrypi
 ```
 
-It prints the workflow, the commit and the tag the file was built from, and fails for a file that was not built there (or was changed afterwards). The same works for the `.manifest.txt`, the `.sources.txt` and the `-sources.SHA256SUMS`; the source parts are not attested one by one, but once the `SHA256SUMS` verifies, `sha256sum -c` on it vouches for every part (see [SOURCE-OFFER.md](SOURCE-OFFER.md)).
+It prints the workflow, the commit and the tag the file was built from, and fails for a file that was not built there (or was changed afterwards). The same works for the `.manifest.txt`, the `.base-image.env`, the `.sources.txt` and the `-sources.SHA256SUMS`; the source parts are not attested one by one, but once the `SHA256SUMS` verifies, `sha256sum -c` on it vouches for every part (see [SOURCE-OFFER.md](SOURCE-OFFER.md)).
 
 ### Who can publish an image
 
@@ -207,11 +206,10 @@ The GitHub release is what the imager trusts, so control who can create `image-v
 
 ### Repository settings
 
-Three settings on GitHub, made once by the repository owner, complete the checks in the workflows:
+Two settings on GitHub, made once by the repository owner, complete the checks in the workflows:
 
 - **Immutable releases:** **Settings > General > Releases**, tick **Enable release immutability** (if your repository has the option). Once a release is published, its files and its tag can then no longer be changed or replaced, by anyone, so the image behind a tag is fixed for good.
 - **Protect `main`:** **Settings > Rules > Rulesets > New ruleset > New branch ruleset**. Target the default branch, set **Enforcement status** to Active, tick **Require a pull request before merging** and **Require status checks to pass**, and add the checks from `ci.yml` (`dotnet` and `shellcheck`). Since a release can only be cut from a commit on `main`, every release image then comes from reviewed code that built and passed its tests.
-- **Let the base-image workflow open pull requests:** **Settings > Actions > General > Workflow permissions**, tick **Allow GitHub Actions to create and approve pull requests**, **Save** (see [Pinning the base image](#pinning-the-base-image)).
 
 ## Safety
 
