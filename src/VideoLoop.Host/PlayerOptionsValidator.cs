@@ -3,11 +3,9 @@ using Microsoft.Extensions.Options;
 namespace VideoLoop.Host;
 
 /// <summary>
-/// Refuses settings that would make the supervisor misbehave instead of failing visibly: a check interval of 0
-/// (or less) would ask mpv in a tight loop and burn a CPU core, a reply timeout of 0 would count every check as
-/// missed, and a restart delay of 0 would restart a broken mpv as fast as the Pi can. Checked once at start
-/// (ValidateOnStart in Program.cs), so a bad appsettings.json stops the host with one clear log line naming the
-/// setting; systemd then retries it (Restart=always) and the line repeats in journalctl until it is fixed.
+/// Refuses settings that would make the supervisor misbehave silently (a 0 s check interval spins a core, a 0 s
+/// restart delay restarts a broken mpv as fast as the Pi can). Checked at start (ValidateOnStart), so a bad
+/// appsettings.json stops the host with one clear log line, repeated by systemd's Restart=always until fixed.
 /// </summary>
 internal sealed class PlayerOptionsValidator : IValidateOptions<PlayerOptions>
 {
@@ -64,7 +62,7 @@ internal sealed class PlayerOptionsValidator : IValidateOptions<PlayerOptions>
             problems.Add($"Player:StableAfterSeconds must be 0 or more (it is {o.StableAfterSeconds}).");
         }
 
-        // Below one line or so the file would rotate on every event and keep almost nothing.
+        // Much smaller and the file would rotate every few events and keep almost nothing.
         if (o.EventsLogMaxBytes < MinEventsLogBytes)
         {
             problems.Add($"Player:EventsLogMaxBytes must be at least {MinEventsLogBytes} (it is {o.EventsLogMaxBytes}).");

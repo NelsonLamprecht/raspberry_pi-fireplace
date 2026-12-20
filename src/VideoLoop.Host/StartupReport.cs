@@ -10,20 +10,15 @@ namespace VideoLoop.Host;
 /// image it came in, the settings in effect, and the video's size and SHA-256. Together with the card's
 /// /opt/videoloop/provenance.json and image-manifest.txt this ties a running player to exactly what it plays.
 ///
-/// The version and settings are logged at once. The video's SHA-256 means reading the whole file (often close to
-/// 1 GB, about 10 to 20 seconds from an SD card), so it is worked out in the background and
-/// logged when done; playback never waits for it. Reading wears an SD card no more than playing does, and nothing
-/// is written.
+/// The video's SHA-256 needs the whole file read (often ~1 GB, 10-20 s from SD), so it is logged later from the
+/// background; playback never waits for it.
 /// </summary>
 internal sealed class StartupReport : BackgroundService
 {
     /// <summary>The image manifest that deploy/build-image.sh writes; its "commit:" line names the image's source.</summary>
     private const string ImageManifestPath = "/opt/videoloop/image-manifest.txt";
 
-    /// <summary>
-    /// Read the video 1 MiB at a time: large enough that the hash costs little per call, small enough to stay
-    /// out of the way of mpv reading the same card.
-    /// </summary>
+    /// <summary>1 MiB reads: few calls for the hash, small enough not to starve mpv reading the same card.</summary>
     private const int ReadBufferBytes = 1024 * 1024;
 
     private readonly ILogger<StartupReport> _log;

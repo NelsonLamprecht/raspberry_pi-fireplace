@@ -57,9 +57,7 @@ internal sealed partial class WindowsDisks : DiskPlatform
         };
 
         var disks = new List<DiskInfo>();
-        // DeviceID must be selected: it is the class's key, and without it WMI returns objects with no path,
-        // on which GetRelated (used to find the drive letters) throws "Operation is not valid due to the
-        // current state of the object".
+        // DeviceID (the class key) must be selected, or the objects have no WMI path and GetRelated throws.
         using var search = new ManagementObjectSearcher(
             "SELECT DeviceID, Index, Model, Size, InterfaceType, MediaType, SerialNumber, PNPDeviceID FROM Win32_DiskDrive");
         foreach (ManagementObject drive in search.Get())
@@ -79,9 +77,8 @@ internal sealed partial class WindowsDisks : DiskPlatform
                 // "External hard disk media" and internal disks "Fixed hard disk media": all refused.
                 var removable = media.Contains("Removable", StringComparison.OrdinalIgnoreCase);
 
-                // Identifies the device for the re-check just before erasing (DiskPlatform.Refresh): the serial
-                // number the drive reports (for a USB card reader usually the reader's, not the card's) and the
-                // Plug and Play instance ID, which is unique per device and port. Either may be empty on some readers.
+                // Identity for the re-check before erasing (DiskPlatform.Refresh): the drive's serial (usually the
+                // reader's) and the Plug and Play instance ID (unique per device and port). Either may be empty.
                 var serial = $"{(drive["SerialNumber"] as string ?? "").Trim()}|{drive["PNPDeviceID"] as string ?? ""}";
 
                 disks.Add(new DiskInfo(

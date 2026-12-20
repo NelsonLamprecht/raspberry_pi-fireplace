@@ -27,11 +27,22 @@ internal sealed class MpvSupervisor : BackgroundService
         _events = events;
     }
 
-    /// <summary>
-    /// The exponent is capped at 16 only so the arithmetic cannot overflow: 2^16 times any sensible first delay
-    /// is already far beyond any sensible maximum, so the cap never changes the result in practice.
-    /// </summary>
+    /// <summary>Caps 2^failures so it cannot overflow; 2^16 x any sane first delay already exceeds any sane max.</summary>
     private const int MaxBackoffExponent = 16;
+
+    /// <summary>How often to poll while waiting for mpv to start playing (twice a second).</summary>
+    private static readonly TimeSpan StartupPollInterval = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// Positions closer than this (seconds) count as "not moving"; far below one frame, so only float noise is ignored.
+    /// </summary>
+    private const double FrozenPositionTolerance = 0.001;
+
+    /// <summary>Time to deliver the quit command over the socket.</summary>
+    private static readonly TimeSpan QuitSendTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>Time for mpv to exit after a quit or a kill.</summary>
+    private static readonly TimeSpan ExitWaitTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Exponential backoff: the wait before restart number <paramref name="failures"/>+1 in a row is
@@ -281,7 +292,7 @@ internal sealed class MpvSupervisor : BackgroundService
                 return $"mpv did not start playing within {_o.StartupGraceSeconds:0.#} s";
             }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(500), cancel);   // poll twice a second while starting
+            await Task.Delay(StartupPollInterval, cancel);
             lastPosition = await TryReadPositionAsync(replyTimeout, cancel);
         }
 
@@ -299,9 +310,9 @@ internal sealed class MpvSupervisor : BackgroundService
             {
                 problem = "no answer from mpv";
             }
-            else if (Math.Abs(position.Value - lastPosition!.Value) < 0.001)
+            else if (Math.Abs(position.Value - lastPosition!.Value) < FrozenPositionTolerance)
             {
-                // Same position as last time. After 5 s of playback that means it is frozen (or paused by something).
+                // Same position a whole check interval later: frozen (or paused by something).
                 problem = "playback is not moving";
             }
             else
@@ -363,8 +374,8 @@ internal sealed class MpvSupervisor : BackgroundService
         {
             try
             {
-                await MpvIpc.QuitAsync(_o.SocketPath, TimeSpan.FromSeconds(2));   // 2 s to deliver the request
-                if (await WaitForExitAsync(mpv, TimeSpan.FromSeconds(5)))        // 5 s for mpv to finish quitting
+                await MpvIpc.QuitAsync(_o.SocketPath, QuitSendTimeout);
+                if (await WaitForExitAsync(mpv, ExitWaitTimeout))
                 {
                     return;
                 }
@@ -384,7 +395,7 @@ internal sealed class MpvSupervisor : BackgroundService
             // it exited between our check and the kill
         }
 
-        await WaitForExitAsync(mpv, TimeSpan.FromSeconds(5));
+        await WaitForExitAsync(mpv, ExitWaitTimeout);
     }
 
     private static async Task<bool> WaitForExitAsync(Process p, TimeSpan timeout)

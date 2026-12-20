@@ -21,33 +21,22 @@ namespace VideoLoop.Prep;
 /// progress=continue
 /// </code>
 ///
-/// Values that ffmpeg does not know yet (typically in the first block, before the first frame has been
-/// written) are printed as <c>N/A</c>; those are ignored and the previous value is kept.
-///
-/// This class only parses text and does arithmetic, so it can be tested without running ffmpeg.
-/// Feed it every line with <see cref="Feed"/>; when that returns true a block is complete and the
-/// properties describe the latest state.
+/// Unknown values (typically in the first block) are <c>N/A</c>; those keep the previous value.
+/// Feed every line to <see cref="Feed"/>; when it returns true a block is complete.
 /// </summary>
 internal sealed class FfmpegProgress
 {
-    /// <summary>
-    /// One second in microseconds. ffmpeg's <c>out_time_us</c> and <c>out_time_ms</c> are both counted in
-    /// microseconds (see <see cref="Feed"/> for why the "ms" one is not milliseconds), so dividing by this
-    /// gives seconds.
-    /// </summary>
+    /// <summary>Divisor for out_time_us and out_time_ms, which are both microseconds (see <see cref="Feed"/>).</summary>
     private const double MicrosecondsPerSecond = 1_000_000.0;
 
-    // Values seen so far in the block that is being read. They are only applied when the block's closing
-    // "progress=" line arrives, so the three time keys can be ranked against each other (see ApplyBlock).
+    // Values of the block being read, applied on its closing "progress=" line so the time keys can be ranked.
     private double? blockUs;
     private double? blockMs;
     private double? blockClock;
     private double? blockSpeed;
 
     /// <summary>
-    /// Creates a parser for an encode whose result will be <paramref name="totalSeconds"/> long. That length
-    /// is what 100 % means, because ffmpeg reports how much of the OUTPUT has been written (output time),
-    /// not how much of the input it has read.
+    /// <paramref name="totalSeconds"/> is the output length, which is 100 %: ffmpeg reports output time, not input read.
     /// </summary>
     public FfmpegProgress(double totalSeconds)
     {
@@ -67,19 +56,14 @@ internal sealed class FfmpegProgress
     public double? Speed { get; private set; }
 
     /// <summary>
-    /// True once ffmpeg has written <c>progress=end</c>, its last block. Note that ffmpeg also writes it when
-    /// the encode FAILS, so it means "ffmpeg stopped", not "the encode worked"; the exit code says that.
-    /// For that reason it does not force <see cref="Percent"/> to 100.
+    /// True once ffmpeg wrote <c>progress=end</c>. It also does so on failure, so this means "stopped", not
+    /// "worked", and does not force <see cref="Percent"/> to 100.
     /// </summary>
     public bool IsEnd { get; private set; }
 
     /// <summary>
-    /// How far the encode is, from 0 to 100. It is the encoded output time divided by the expected output
-    /// length, times 100. It is clamped to 0..100 because the last frame or audio packet can end a few
-    /// milliseconds after the computed loop length (and a nonsense value is worse than "100 %"). It is not
-    /// forced to 100 at the end: a successful encode's last block is within about one frame of the expected
-    /// length (ffmpeg may report the start of the last frame rather than its end). On a long loop that is
-    /// invisible (1/30 s of 2322.9 s is 0.001 %, shown as 100.0 %); on a 20 s test clip it shows as 99.9 %.
+    /// Encoded output time / expected length, as 0..100. Clamped because the last packet can end a few ms past the
+    /// computed length; the final block may also be one frame short, so a short clip can end at 99.9 %.
     /// </summary>
     public double Percent
     {
@@ -95,16 +79,8 @@ internal sealed class FfmpegProgress
     }
 
     /// <summary>
-    /// Estimated wall-clock seconds until the encode is finished, or null while it cannot be estimated.
-    ///
-    /// The math: what is left is measured in seconds of OUTPUT (total length minus what is already written).
-    /// ffmpeg's speed says how many seconds of output it makes per second of real time, so the real time
-    /// needed is "output seconds left / speed". Example: 600 s of video left at 2.0x takes 300 s; at 0.5x it
-    /// takes 1200 s. ffmpeg's speed is an average since the start of the encode, which keeps the estimate
-    /// steady instead of jumping with every block.
-    ///
-    /// Without a speed (ffmpeg printed "N/A") or with a speed of 0 (nothing written yet) the division would
-    /// be meaningless or infinite, so there is no estimate.
+    /// Estimated wall-clock seconds left: output seconds left / speed (600 s left at 2.0x = 300 s). ffmpeg's speed
+    /// is an average since the start, so the estimate is steady. Null without a positive speed.
     /// </summary>
     public double? EtaSeconds
     {
@@ -126,12 +102,8 @@ internal sealed class FfmpegProgress
     ///
     /// The time keys, from best to worst:
     ///   out_time_us  microseconds as a whole number. The correctly named key, added in ffmpeg 4.1.
-    ///   out_time_ms  ALSO microseconds, despite the name. Older ffmpeg versions printed microseconds under
-    ///                this name by mistake; when it was noticed, out_time_us was added with the same value and
-    ///                out_time_ms was kept unchanged so existing scripts would not break. So it is divided by
-    ///                1,000,000 too, never by 1,000.
-    ///   out_time     the same moment as text, HH:MM:SS.micro (for example 00:16:22.400000). Only used when
-    ///                neither number is present.
+    ///   out_time_ms  ALSO microseconds despite the name (a historical ffmpeg bug kept for compatibility).
+    ///   out_time     the same moment as text, HH:MM:SS.micro; used only when neither number is present.
     /// </summary>
     public bool Feed(string? line)
     {
@@ -180,9 +152,7 @@ internal sealed class FfmpegProgress
     }
 
     /// <summary>
-    /// Shows a length of time like a player does: "16:22" (minutes:seconds) below an hour, "1:02:03"
-    /// (hours:minutes:seconds) from an hour on. Fractions of a second are dropped, not rounded, so the
-    /// clock never shows a second that has not been reached yet.
+    /// "16:22" below an hour, "1:02:03" from an hour on. Fractions are truncated so the clock never runs ahead.
     /// </summary>
     public static string FormatClock(double seconds)
     {
@@ -198,11 +168,7 @@ internal sealed class FfmpegProgress
         return string.Create(CultureInfo.InvariantCulture, $"{m}:{sec:00}");
     }
 
-    /// <summary>
-    /// Shows a duration in words-ish form for the estimate and the final summary: "45s", "9m 05s",
-    /// "1h 02m 03s". The seconds are rounded to the nearest whole second, because an estimate is not
-    /// accurate to a fraction of a second anyway.
-    /// </summary>
+    /// <summary>"45s", "9m 05s" or "1h 02m 03s", rounded to the nearest second.</summary>
     public static string FormatDuration(double seconds)
     {
         long s = (long)Math.Round(Math.Max(0, seconds));
@@ -246,9 +212,8 @@ internal sealed class FfmpegProgress
     }
 
     /// <summary>
-    /// out_time_us / out_time_ms: a whole number of microseconds. Returns seconds, or null for "N/A" and for
-    /// negative values. Before the first packet is written ffmpeg can print a large negative number here (its
-    /// "no timestamp" marker, about -9.2e18), which must not show up as a negative time.
+    /// Microseconds to seconds; null for "N/A" or negative values (before the first packet ffmpeg prints its
+    /// "no timestamp" marker, about -9.2e18).
     /// </summary>
     private static double? ParseMicroseconds(string value)
     {
@@ -261,8 +226,7 @@ internal sealed class FfmpegProgress
     }
 
     /// <summary>
-    /// out_time: "HH:MM:SS.micro", for example "00:16:22.400000". Returns seconds, or null for "N/A" or
-    /// anything that does not look like that (a leading "-" is how ffmpeg shows the "no timestamp" marker).
+    /// "HH:MM:SS.micro" to seconds; null for anything else, including a leading "-" ("no timestamp" marker).
     /// </summary>
     private static double? ParseClock(string value)
     {
@@ -280,14 +244,11 @@ internal sealed class FfmpegProgress
             return null;
         }
 
-        // 3600 seconds in an hour, 60 in a minute.
+        // Seconds per hour and per minute.
         return (h * 3600) + (m * 60) + s;
     }
 
-    /// <summary>
-    /// speed: a multiple of real time with an "x" after it, for example "2.13x" or " 0.98x" (ffmpeg pads it
-    /// with spaces). Returns the number, or null for "N/A".
-    /// </summary>
+    /// <summary>"2.13x" or " 0.98x" (ffmpeg pads with spaces) to a number; null for "N/A".</summary>
     private static double? ParseSpeed(string value)
     {
         string number = value.Trim().TrimEnd('x', 'X').Trim();

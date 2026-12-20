@@ -8,15 +8,11 @@ using System.Text.Json.Nodes;
 namespace VideoLoop.Prep;
 
 /// <summary>
-/// The record of how a prepared clip was made, written next to it as "&lt;out&gt;.json" (out/loop.mkv gets
-/// out/loop.mkv.json): the source's file name, size and SHA-256, every option, the values the tool chose from
-/// them (frame rate, CRF, peak bitrate ...), the exact ffmpeg arguments, ffmpeg's version, Prep's own version and
-/// commit, and when it was made (UTC). With the same source, options and ffmpeg build, running Prep again gives
-/// the same bytes (see "bitexact" in Program), and the output's SHA-256 here shows whether it did.
+/// The record of how a prepared clip was made, written as "&lt;out&gt;.json": source name, size and SHA-256, every
+/// option, the chosen values, the exact ffmpeg arguments and version, Prep's version and commit, and the UTC time.
+/// Encodes are bit-exact, so the output SHA-256 shows whether a rerun reproduced the file.
 ///
-/// Paths on this PC are cut down to file names (the source, the output, the ffmpeg and ffprobe programs),
-/// because they often contain the user's name; a source given as a URL is recorded without its query string,
-/// which can hold access tokens.
+/// Local paths are cut to file names (they often contain the user's name); URLs lose their query string (tokens).
 /// </summary>
 internal static class PrepRecord
 {
@@ -24,8 +20,7 @@ internal static class PrepRecord
     public const string Format = "videoloop-prep-record/1";
 
     /// <summary>
-    /// Indented, and with "+" and quotes written as themselves rather than \u002B escapes (the default escaping is
-    /// meant for JSON embedded in HTML; this file is only ever read as a file), so the ffmpeg arguments stay readable.
+    /// Indented, and "+" and quotes unescaped (the default escaping targets HTML), so ffmpeg arguments stay readable.
     /// </summary>
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

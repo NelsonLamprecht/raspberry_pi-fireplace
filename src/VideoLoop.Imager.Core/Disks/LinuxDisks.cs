@@ -10,10 +10,8 @@ namespace VideoLoop.Imager;
 internal sealed class LinuxDisks : DiskPlatform
 {
     /// <summary>
-    /// After the new partition table is read, a desktop (GNOME, KDE and others, through udisks) usually mounts the
-    /// card's boot partition by itself within a second or so. Wait 2 seconds for that before mounting it ourselves:
-    /// mounting it a second time would work but leave two mounts, and the desktop's may then show an error.
-    /// Without a desktop nothing happens in those 2 seconds, which costs nothing next to the minutes of writing.
+    /// Desktops (via udisks) usually automount the new boot partition within a second; wait for that rather than
+    /// mount it a second time. Without a desktop it costs 2 s next to minutes of writing.
     /// </summary>
     private const int DesktopAutomountWaitMilliseconds = 2000;
 
@@ -33,9 +31,8 @@ internal sealed class LinuxDisks : DiskPlatform
 
     protected override Stream OpenForWrite(DiskInfo disk)
     {
-        // Unmount the disk and every one of its partitions first; writing under a mounted file system corrupts
-        // both. The partitions are the kernel's own list for this disk (see LinuxSysfs.PartitionNames), so another
-        // disk whose name merely starts the same way (/dev/sdaa for /dev/sda) is never touched.
+        // Unmount the disk and its partitions first (writing under a mounted file system corrupts both). The
+        // kernel's own partition list is used, so /dev/sdaa is never mistaken for a partition of /dev/sda.
         var name = Path.GetFileName(disk.Id);
         var devices = _sys.PartitionNames(name).Select(p => "/dev/" + p).Append(disk.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var (device, _) in _sys.ReadMounts().Where(m => devices.Contains(m.Key)))
@@ -43,7 +40,7 @@ internal sealed class LinuxDisks : DiskPlatform
             Run("umount", device);
         }
 
-        return new DeviceStream(new FileStream(disk.Id, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, bufferSize: 0), []);
+        return new DeviceStream(new FileStream(disk.Id, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, bufferSize: 0), []); // unbuffered
     }
 
     protected override Stream OpenForRead(DiskInfo disk)

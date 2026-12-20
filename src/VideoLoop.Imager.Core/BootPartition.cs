@@ -141,12 +141,9 @@ public static class BootPartition
             WriteText(path, existing + "\n\n# Added by the Video Loop imager\n[all]\n" + config.ToString().ReplaceLineEndings("\n"));
         }
 
-        // Always: keep Raspberry Pi OS's legacy first-boot user wizard (userconfig.service) from ever starting.
-        // Our cloud-init user-data already creates the account, so the wizard has nothing to do; left alone it
-        // prompts on tty1, and every attempt to stop it from cloud-init came too late (systemd had already
-        // queued it) and printed a red "[FAILED] Failed to start userconfig.service" on a real Pi.
-        // systemd.mask= on the kernel command line is applied by systemd's generators before any unit starts,
-        // so the wizard is never queued and nothing is printed. firstboot.sh also masks it on disk for later boots.
+        // Always mask Raspberry Pi OS's first-boot user wizard (cloud-init already creates the account). Masking
+        // from cloud-init is too late (already queued, red "[FAILED]" on screen); systemd.mask= on the kernel
+        // command line applies before any unit starts. firstboot.sh also masks it on disk for later boots.
         var options = new List<string> { "systemd.mask=userconfig.service" };
         if (s.QuietBoot)
         {
@@ -206,7 +203,7 @@ public sealed record Payload(IReadOnlyList<(string Source, string Name)> Files, 
 {
     public long TotalBytes()
     {
-        // 1 MB on top for the small generated files and FAT32's per-file overhead.
+        // 1 MB headroom for the small generated files and FAT32's per-file cluster overhead.
         return Files.Sum(f => new FileInfo(f.Source).Length) + 1_000_000;
     }
 }

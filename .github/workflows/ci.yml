@@ -23,6 +23,7 @@ concurrency:
 jobs:
   dotnet:
     runs-on: ubuntu-24.04
+    # A normal run takes a few minutes; the cap only stops a hung build or test.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

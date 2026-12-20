@@ -13,9 +13,7 @@ public sealed class ImageManifest
     /// <summary>The line that starts the package list; nothing after it is a key.</summary>
     private const string PackagesMarker = "[packages]";
 
-    /// <summary>
-    /// A SHA-256 is 256 bits and each hex digit carries 4 bits, so it is written as 256 / 4 = 64 hex digits.
-    /// </summary>
+    /// <summary>256 bits / 4 bits per hex digit.</summary>
     private const int Sha256HexLength = 64;
 
     private readonly Dictionary<string, string> _values;

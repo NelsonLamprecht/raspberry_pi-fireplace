@@ -130,6 +130,7 @@ public sealed class ExpandedImage : Stream
             return;
         }
 
+        // New boot size in sectors: at least the wanted size, rounded up to a whole MiB (never smaller than now).
         var newSize = (Math.Max(boot.Size, wantedBootBytes / Sector) + AlignSectors - 1) / AlignSectors * AlignSectors;
         if (newSize <= boot.Size)
         {
@@ -139,7 +140,8 @@ public sealed class ExpandedImage : Stream
 
         var delta = newSize - boot.Size;
 
-        // The boot sector tells how the FAT32 file system is laid out.
+        // The boot sector tells how the FAT32 file system is laid out. Sector 0 (the MBR) is already read, so
+        // the bytes before the partition are sectors 1 .. boot.Start-1.
         var gap = (boot.Start - 1) * Sector;
         var before = ReadHead(gap);
         var bootSector = ReadHead(Sector);
@@ -153,7 +155,7 @@ public sealed class ExpandedImage : Stream
         // reserved (2 sectors), one or two FATs, a FAT32 size and the "FAT32" type text. Anything else passes through.
         var isFat32 = bytesPerSector == Sector && perCluster != 0 && reserved >= 2 && fats is 1 or 2 && oldFatSize != 0
             && BinaryPrimitives.ReadUInt16LittleEndian(bootSector.AsSpan(BpbFatSize16)) == 0
-            && System.Text.Encoding.ASCII.GetString(bootSector, BpbFileSystemType, 5) == "FAT32";
+            && System.Text.Encoding.ASCII.GetString(bootSector, BpbFileSystemType, "FAT32".Length) == "FAT32";
         if (!isFat32)
         {
             // The bytes already read are part of the image: hand them on untouched.
@@ -218,6 +220,7 @@ public sealed class ExpandedImage : Stream
             }
         }
 
+        // The old FAT followed by zeros: a zero FAT32 entry means "free cluster".
         var newFat = new byte[newFatSize * Sector];
         fat.CopyTo(newFat, 0);
 
@@ -226,6 +229,8 @@ public sealed class ExpandedImage : Stream
         BinaryPrimitives.WriteUInt32LittleEndian(mbr.AsSpan(MbrPartitionTable + MbrEntrySize), checked((uint)newSize));
         BinaryPrimitives.WriteUInt32LittleEndian(mbr.AsSpan(MbrPartitionTable + MbrEntryBytes + MbrEntryStart), checked((uint)(root.Start + delta)));
 
+        // Output: MBR, pre-partition gap, reserved area, the grown FAT copies, the old data area, zeros for the new
+        // clusters, the original gap up to the root partition, then the rest of the image unchanged.
         _segments.Add(Segment.Memory(mbr));
         _segments.Add(Segment.Memory(before));
         _segments.Add(Segment.Memory(reservedArea));

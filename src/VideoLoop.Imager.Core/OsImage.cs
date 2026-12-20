@@ -39,11 +39,10 @@ public sealed record OsImageInfo(
     bool Sha256Verified = true);
 
 /// <summary>
-/// Finds the image to write: by default the newest prebuilt Video Loop image (Raspberry Pi OS Trixie with mpv and
-/// the player already installed) attached to this repository's GitHub releases, or the release pinned with
-/// ImageTag, downloaded once into the cache and checked against the .sha256 published next to it. A local file or
-/// an https:// URL can be given instead; it must have a .sha256 next to it too, unless --allow-unverified. The "&lt;image&gt;.manifest.txt" published with the image, when there is
-/// one, supplies the uncompressed size and SHA-256 and the commit the image was built from.
+/// Finds the image to write: by default the newest prebuilt Video Loop image in this repository's GitHub releases
+/// (or the one pinned with ImageTag), cached and checked against its published .sha256. A local file or https://
+/// URL can be given instead; it needs a .sha256 too, unless --allow-unverified. The "&lt;image&gt;.manifest.txt",
+/// when published, supplies the uncompressed size and SHA-256 and the build commit.
 /// </summary>
 public static class OsImage
 {
@@ -66,6 +65,7 @@ public static class OsImage
             throw new ArgumentException("ImagePath (--os-image) and ImageTag (--image-tag) both name an image. Use one of them.");
         }
 
+        // Generous timeout: the whole ~1 GB image download goes through this client on slow connections too.
         using var http = new HttpClient { Timeout = TimeSpan.FromHours(2) };
 
         // GitHub's API refuses requests without a User-Agent.

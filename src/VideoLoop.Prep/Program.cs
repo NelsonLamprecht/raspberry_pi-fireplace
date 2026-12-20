@@ -23,24 +23,32 @@ namespace VideoLoop.Prep;
 /// </summary>
 internal static class Program
 {
-    /// <summary>
-    /// AAC at 192 kbit/s for the stereo sound: well above the point (about 128 kbit/s for stereo AAC) where most
-    /// listeners stop hearing a difference, and still tiny next to the video's several Mbit/s.
-    /// </summary>
+    /// <summary>AAC stereo at 192 kbit/s: above the ~128 kbit/s where most people stop hearing a difference.</summary>
     internal const string AudioBitrate = "192k";
 
     /// <summary>
-    /// 48 kHz sample rate: what HDMI audio and TVs run at natively, so the Pi sends it without resampling. The audio
-    /// loop filter (AudioLoopFilter) resamples to the same rate first, so the cross-fade is cut at exact samples.
+    /// 48 kHz: HDMI's native rate, so the Pi sends it without resampling. AudioLoopFilter resamples to it first so
+    /// the cross-fade cuts land on exact samples.
     /// </summary>
     internal const int AudioSampleRate = 48000;
 
     /// <summary>
-    /// Containers in the MP4 family, the only ones the "-movflags +faststart" muxer option applies to (it moves
-    /// the index, the "moov" atom, to the front so playback can start before the whole file is read). Matroska
-    /// (.mkv, the default) keeps its index in a different way and ignores the option.
+    /// MP4-family containers, the only ones "-movflags +faststart" applies to (it moves the "moov" index to the
+    /// front so playback starts before the whole file is read). Matroska ignores it.
     /// </summary>
     internal static readonly string[] Mp4FamilyExtensions = [".mp4", ".m4v", ".mov"];
+
+    /// <summary>Seconds between keyframes (ffmpeg -g): short enough for quick seeks, long enough to stay cheap.</summary>
+    internal const double KeyframeIntervalSeconds = 2;
+
+    /// <summary>
+    /// The loop needs the pre, body and tail parts (see the video filter) each at least F frames long, so the
+    /// span must hold at least this many cross-fades.
+    /// </summary>
+    internal const int MinSpanInFades = 3;
+
+    /// <summary>Process exit code for a bad command line (1 is any other failure, 0 success).</summary>
+    private const int ExitUsage = 2;
 
     private static int Main(string[] args)
     {
@@ -52,13 +60,13 @@ internal static class Program
         catch (Exception e)
         {
             Console.Error.WriteLine(e.Message);
-            return 2;
+            return ExitUsage;
         }
 
         if (o.Help || o.Input == null)
         {
             Opt.PrintHelp();
-            return o.Help ? 0 : 2;
+            return o.Help ? 0 : ExitUsage;
         }
 
         // ---------------------------------------------------------------- 1. look at the clip
@@ -73,15 +81,11 @@ internal static class Program
             return 1;
         }
 
-        // Keep the source frame rate, capped at 60 fps for 1080p or smaller and 30 fps above that, unless the user
-        // asked for a rate with --fps (see FrameRate for the reasoning). Every frame count below (the loop length,
-        // the cross-fade, the keyframe interval and so the progress total) is derived from this one rate.
+        // Output frame rate (see FrameRate). Every frame count below is derived from this one rate.
         (double fps, string fpsExpr) = FrameRate.Choose(probe.Fps, probe.FpsText, o.Width, o.Height, o.Fps);
         int f = (int)Math.Round(o.FadeSeconds * fps);        // frames in the cross-dissolve
 
-        // The part of the source to use (--start, --length; see ClipSpan for the maths). n is the number of frames
-        // the loop is made from: the whole rest of the clip after --start (less 2 spare frames, to avoid a short
-        // last frame), or with --length exactly the loop length plus the f frames the cross-fade uses up.
+        // The part of the source to use (--start, --length); n is the frames the loop is made from. See ClipSpan.
         ClipSpan span;
         try
         {
@@ -95,7 +99,7 @@ internal static class Program
 
         int n = span.Frames;
         double spanSeconds = n / (double)fps;                 // seconds of source the loop is made from
-        if (f < 1 || n < f * 3)
+        if (f < 1 || n < f * MinSpanInFades)
         {
             Console.Error.WriteLine($"The clip is too short ({spanSeconds:F1} s used) for a {o.FadeSeconds:F1} s cross-fade. Use a longer clip, an earlier --start or a smaller --fade.");
             return 1;
@@ -104,13 +108,10 @@ internal static class Program
         int outFrames = n - f;                               // frames in the finished loop
         double outSeconds = outFrames / fps;
 
-        // The only sound the tool ever writes is the clip's own. It is kept ("keep") when the clip has a sound track
-        // and the user did not ask for --audio none; otherwise the output has no sound track at all ("none"). A clip
-        // without sound is not an error: it simply produces a silent loop.
+        // The clip's own sound is kept unless it has none or --audio none was given; a silent clip is not an error.
         string audioMode = o.Audio == "keep" && probe.HasAudio ? "keep" : "none";
 
-        // Peak bitrate: the user's --maxrate, or the clip's own video bitrate (scaled down for a smaller output),
-        // between 1 and 10 Mbit/s (see Bitrate for the reasoning).
+        // Peak bitrate: --maxrate, or the clip's own video bitrate scaled to the output (see Bitrate).
         (long peak, string peakReason) = Bitrate.Choose(
             probe.VideoBitrate, probe.Width, probe.Height, probe.Fps, o.Width, o.Height, fps, o.MaxRateGiven ? o.MaxRate : null);
         string sourceRate = probe.VideoBitrate is long vb ? ", " + Bitrate.ToDisplay(vb) : "";
@@ -121,8 +122,7 @@ internal static class Program
         Console.WriteLine($"Using: {TimeText.Format(span.Start, withHours)} to {TimeText.Format(span.Start + spanSeconds, withHours)} of {TimeText.Format(probe.Duration, withHours)}");
         if (span.Shortened)
         {
-            // --length asked for more than there is: the loop needs the length plus the cross-fade, and the clip
-            // (after --start) has less. The whole rest is used instead, so the loop is shorter than asked.
+            // --length plus the cross-fade is more than the clip has after --start, so the whole rest is used.
             Console.Error.WriteLine(
                 $"Warning: a {o.LengthSeconds:F1} s loop needs {o.LengthSeconds + o.FadeSeconds:F1} s of clip (the loop plus the {o.FadeSeconds:F1} s cross-fade), " +
                 $"but only {probe.Duration - span.Start:F1} s are left after --start. Using all of it: the loop will be {outSeconds:F1} s.");
@@ -133,9 +133,10 @@ internal static class Program
         Console.WriteLine($"Peak bitrate: {Bitrate.ToDisplay(peak)} ({peakReason}{peakHint})");
 
         // ------------------------------------------------------------ 2-3. picture
-        // Frames 0..F-1 are the start (the "pre" part), F..N-F-1 the body, N-F..N-1 the end (the "tail").
-        // Output = body, then the tail blended with the pre part. In the blend, ffmpeg's N is its own frame counter
-        // (0, 1, 2 ...), so the weight of the start rises from 0 to just under 1 and the last frame leads into frame F.
+        // Frames 0..F-1 are the "pre" part, F..N-F-1 the body ("head"), N-F..N-1 the "tail".
+        // Output = body, then tail blended with pre. In blend, ffmpeg's N is the blend's own frame counter (0, 1, ...),
+        // so pre's weight N/F rises from 0 to just under 1 and the last output frame leads straight into frame F.
+        // Blending is done in planar RGB (gbrp) at full colour resolution; 4:2:0 conversion happens once at the end.
         string video =
             $"[0:v]fps={fpsExpr},scale={o.Width}:{o.Height}:force_original_aspect_ratio=increase:flags=lanczos,crop={o.Width}:{o.Height},setsar=1,format=gbrp,split=3[a][b][c];" +
             $"[a]trim=start_frame={f}:end_frame={n - f},setpts=PTS-STARTPTS[head];" +
@@ -145,10 +146,8 @@ internal static class Program
             $"[head][mix]concat=n=2:v=1:a=0,format=yuv420p[v]";
 
         var filters = new List<string> { video };
-        // --start and --length become INPUT options (placed before -i), so ffmpeg seeks straight to the start (a fast
-        // seek to the keyframe before it, then it decodes and drops the few frames up to the exact time) and stops
-        // reading after the span, instead of decoding a long clip from the beginning. The timestamps of what is read
-        // then start at 0, so the trim and atrim filters below count from --start without any change.
+        // -ss/-t as INPUT options (before -i): ffmpeg seeks straight to the start and stops after the span, and the
+        // timestamps it reads begin at 0, so the trim/atrim frame numbers above count from --start unchanged.
         var inputs = new List<string>();
         if (span.Start > 0)
         {
@@ -170,11 +169,8 @@ internal static class Program
             audioMap = "[aout]";
         }
 
-        // "-progress pipe:1" makes ffmpeg write a machine-readable progress report (key=value lines) to its
-        // stdout (pipe:1 = file descriptor 1), which FfmpegProgress turns into the progress line. "-nostats"
-        // turns off the human-readable status line ffmpeg would otherwise keep rewriting on stderr; it is not
-        // needed any more, and stderr then holds only real errors (thanks to "-loglevel error") for the
-        // failure message below.
+        // "-progress pipe:1": key=value progress lines on stdout (fd 1) for FfmpegProgress. "-nostats" and
+        // "-loglevel error" leave only real errors on stderr for the failure message.
         var args2 = new List<string> { "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y" };
         args2.AddRange(inputs);
         args2.Add("-filter_complex");
@@ -194,20 +190,13 @@ internal static class Program
             args2.Add("-an");
         }
 
-        // Codec-specific settings. Both use 4:2:0 (yuv420p, the only chroma format the Pi's decoders take) and the
-        // same preset; the shared rate and keyframe settings follow below.
+        // Codec-specific settings. Both output 4:2:0 (yuv420p), the only chroma format the Pi's decoders take.
         if (o.Codec == "hevc")
         {
-            // HEVC (H.265) Main profile, level 4.1. Level 4.1 covers 1920x1080 at 60 fps (it allows 133,693,440
-            // luma samples per second; 1080p60 needs 124,416,000) and up to 20 Mbit/s in the Main tier, twice the
-            // highest automatic peak. The Pi 4's and Pi 5's HEVC hardware decoders handle up to level 5.1 (4K60),
-            // so 1080p is well inside what they can do.
-            //
-            // "-tag:v hvc1" stores the codec in the MP4 as "hvc1" instead of ffmpeg's default "hev1"; Apple players
-            // and some TVs and browsers only recognise HEVC in MP4 with that tag, and mpv plays both. ffmpeg maps
-            // -maxrate and -bufsize onto x265's VBV (vbv-maxrate / vbv-bufsize), so the peak cap works as for
-            // H.264. "log-level=error" keeps x265's own banner and statistics off stderr, so stderr holds only real
-            // errors, as with "-loglevel error" above.
+            // HEVC Main, level 4.1: allows 133,693,440 luma samples/s (1080p60 needs 124,416,000) and 20 Mbit/s,
+            // twice the highest automatic peak. The Pi 4/5 HEVC decoders go up to level 5.1 (4K60).
+            // "-tag:v hvc1" instead of ffmpeg's default "hev1": Apple players and some TVs only accept that tag in
+            // MP4. "log-level=error" keeps x265's banner and stats off stderr.
             args2.AddRange(new[]
             {
                 "-c:v", "libx265", "-tag:v", "hvc1", "-profile:v", "main", "-level", "4.1", "-pix_fmt", "yuv420p",
@@ -216,49 +205,34 @@ internal static class Program
         }
         else
         {
-            // H.264 High profile, level 4.2.
-            //
-            // Level 4.2 is the H.264 level that covers 1920x1080 at 60 fps: it allows 522,240 macroblocks (16x16
-            // pixel blocks) per second, and 1080p60 needs 8,160 x 60 = 489,600. Level 4.1 (used before) stops at
-            // 245,760, which is only 1080p30. Level 4.2 is also the highest level the Pi 4's H.264 hardware decoder
-            // is rated for, and its frame-size and bitrate limits are the same as 4.1's, so 30 fps output stays
-            // just as playable. Level 4.2 allows up to 62.5 Mbit/s for High profile; the highest automatic peak of
-            // 10 Mbit/s is far below that, so nothing else has to change for 60 fps to stay decodable. At the same
-            // CRF, doubling the frame rate costs much less than twice the bits, because neighbouring frames are
-            // more alike; raise --maxrate (for example 16M) if fast flames look blocky.
+            // H.264 High, level 4.2: the lowest level covering 1080p60 (522,240 16x16 macroblocks/s; 1080p60 needs
+            // 8,160 x 60 = 489,600; 4.1 stops at 1080p30) and the highest the Pi 4's decoder is rated for. Its
+            // 62.5 Mbit/s High-profile limit is far above the 10 Mbit/s automatic peak.
             args2.AddRange(new[]
             {
                 "-c:v", "libx264", "-profile:v", "high", "-level", "4.2",
             });
         }
 
-        // Shared settings: quality (CRF), peak bitrate and a keyframe every 2 seconds.
-        //
-        // -bufsize is the size of the decoder's buffer (the VBV) that the peak is measured against. Twice the peak
-        // means the buffer holds about two seconds' worth of data at the peak rate: short bursts, such as the
-        // cross-dissolve at the loop point or a keyframe, may briefly go above the peak, while the average over any
-        // couple of seconds stays at or below it. A smaller buffer would force the encoder to starve those frames;
-        // a much bigger one would make the peak almost meaningless.
+        // Shared settings: quality (CRF), peak bitrate and keyframe interval. -bufsize (the VBV buffer the peak is
+        // measured over) is 2 x peak, about two seconds: keyframes and the loop-point dissolve may burst briefly
+        // above the peak while any two-second average stays under it.
         args2.AddRange(new[]
         {
             "-preset", o.Preset, "-crf", o.EffectiveCrf.ToString(CultureInfo.InvariantCulture),
             "-maxrate", Bitrate.ToFfmpeg(peak), "-bufsize", Bitrate.ToFfmpeg(peak * 2),
-            "-g", ((int)Math.Round(fps * 2)).ToString(CultureInfo.InvariantCulture),
+            "-g", ((int)Math.Round(fps * KeyframeIntervalSeconds)).ToString(CultureInfo.InvariantCulture),
         });
 
-        // Repeatable output: the same source and options give the same bytes on another run (with the same ffmpeg
-        // build). "bitexact" stops ffmpeg writing its own version string into the file and the streams (the
-        // "encoder" tags), which would otherwise change the file whenever ffmpeg is updated, and makes the encoders
-        // avoid non-deterministic shortcuts. -fflags applies to the container, -flags:v and -flags:a to the video and
-        // sound encoders; the latter only when there is a sound track for it to apply to.
+        // Repeatable output: "bitexact" drops ffmpeg's version strings ("encoder" tags) and non-deterministic
+        // shortcuts, so the same input and ffmpeg build give the same bytes. -fflags = container, -flags:v/a = encoders.
         args2.AddRange(new[] { "-fflags", "+bitexact", "-flags:v", "+bitexact" });
         if (audioMap.Length > 0)
         {
             args2.AddRange(new[] { "-flags:a", "+bitexact" });
         }
 
-        // "faststart" moves the MP4 index to the front so playback begins at once; only MP4-family files have one
-        // to move (see Mp4FamilyExtensions), so it is only asked for there.
+        // See Mp4FamilyExtensions.
         if (UsesFaststart(o.Out))
         {
             args2.AddRange(new[] { "-movflags", "+faststart" });
@@ -266,10 +240,7 @@ internal static class Program
 
         args2.AddRange(new[] { "-shortest", o.Out });
 
-        // ffmpeg does not create folders: with "--out out/loop.mkv" on a fresh clone (out/ is not in git) it would
-        // fail with "No such file or directory" after the probe, so the output's folder is made here first. ffmpeg
-        // writes only this one file (for an MP4 with +faststart it rewrites that same file in a second pass), so no
-        // other folder is needed.
+        // ffmpeg does not create folders, so "--out out/loop.mkv" on a fresh clone would fail without this.
         try
         {
             EnsureOutputFolder(o.Out);
@@ -282,8 +253,7 @@ internal static class Program
 
         Console.WriteLine("Encoding (this can take a few minutes)...");
 
-        // Everything is encoded in a single ffmpeg run (picture and sound together), so there is one
-        // progress line. 100 % is the length of the finished loop, because ffmpeg reports output time.
+        // One ffmpeg run, one progress line; 100 % is the finished loop's length since ffmpeg reports output time.
         var progress = new FfmpegProgress(outSeconds);
         var display = new EncodeProgressDisplay(progress, Console.Out, interactive: !Console.IsOutputRedirected);
         bool encoded = Run(o.Ffmpeg, args2, out string err, line =>
@@ -300,11 +270,10 @@ internal static class Program
             return 1;
         }
 
-        long size = new FileInfo(o.Out).Length;
+        long size = new FileInfo(o.Out).Length; // shown in MiB (1048576 = 1024 x 1024)
         Console.WriteLine($"Done: {Path.GetFullPath(o.Out)}  ({size / 1048576.0:F0} MB, {outSeconds:F1} s, loops seamlessly)");
 
-        // The record of how this file was made, next to it as <out>.json (see PrepRecord). The video is already
-        // finished, so a failure here is only a warning.
+        // <out>.json records how the file was made (see PrepRecord); the video is done, so failure is only a warning.
         try
         {
             var chosen = new PrepRecord.Chosen(fps, fpsExpr, o.EffectiveCrf, peak, peakReason, audioMode, span.Start, outSeconds, outFrames, f);
@@ -341,6 +310,7 @@ internal static class Program
         return folder;
     }
 
+    /// <summary>A number for ffmpeg: invariant culture, up to 6 decimals (microseconds), no trailing zeros.</summary>
     private static string Num(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
 
     /// <summary>
@@ -349,9 +319,9 @@ internal static class Program
     ///   head = [tf, tnf)       played as it is
     ///   tail = [tnf, tn)       fades OUT while
     ///   pre  = [0, tf)         fades IN, over the same tf seconds
-    /// and the output is head followed by that mix. At the loop point the sound continues from where the
-    /// recording was just before its first second, so there is no click. afade with curve "qsin" (a quarter sine)
-    /// on both parts gives an equal-power cross-fade: the two gains are sin and cos, so the loudness stays steady.
+    /// and the output is head followed by that mix, so the loop point has no click. afade curve "qsin" (quarter
+    /// sine) on both gives an equal-power cross-fade (gains sin and cos), so loudness stays steady.
+    /// amix normalize=0 stops amix halving each input's volume.
     /// </summary>
     private static string AudioLoopFilter(string input, double tf, double tnf, double tn)
     {
@@ -381,9 +351,7 @@ internal static class Program
         {
             using var p = Process.Start(psi)!;
 
-            // stderr is drained in the background while stdout is read here. Both are pipes with a small buffer
-            // (a few KB to 64 KB depending on the OS); if one of them were left unread while the other is being
-            // waited on, ffmpeg would block on a full pipe and the two programs would wait for each other forever.
+            // Drain stderr in the background while reading stdout here: an unread full pipe would deadlock ffmpeg.
             Task<string> stderrTask = p.StandardError.ReadToEndAsync();
             if (onStdoutLine != null)
             {
@@ -454,8 +422,7 @@ internal sealed class Probe
         var probe = new Probe();
         bool haveVideo = false;
 
-        // Sum of the audio streams' bitrates, for the fallback below. It stays "known" only while every audio stream
-        // reports its rate; one stream without a rate makes the sum useless.
+        // Sum of the audio bitrates for the fallback below; one stream without a rate makes the sum unknown.
         long audioBitrate = 0;
         bool audioBitrateKnown = true;
         foreach (var s in doc.RootElement.GetProperty("streams").EnumerateArray())
@@ -482,7 +449,7 @@ internal sealed class Probe
                 probe.VideoBitrate = ReadBitrate(s);
                 probe.Width = s.GetProperty("width").GetInt32();
                 probe.Height = s.GetProperty("height").GetInt32();
-                // avg_frame_rate is a fraction such as "30000/1001"; r_frame_rate is the fallback.
+                // avg_frame_rate is a fraction such as "30000/1001" ("0/0" when unknown); r_frame_rate is the fallback.
                 string rate = s.TryGetProperty("avg_frame_rate", out var avg) && avg.GetString() is { } a && a != "0/0"
                     ? a
                     : s.GetProperty("r_frame_rate").GetString() ?? "30/1";
@@ -502,8 +469,8 @@ internal sealed class Probe
         JsonElement format = doc.RootElement.GetProperty("format");
         probe.Duration = double.Parse(format.GetProperty("duration").GetString()!, CultureInfo.InvariantCulture);
 
-        // Fallback when the video stream has no bitrate of its own: the whole file's bitrate minus the sound. The
-        // container overhead (a fraction of a percent for MP4/MKV) is counted as video, which does not matter here.
+        // Fallback (MKV/WebM rarely store a per-stream rate): whole-file bitrate minus the sound; the tiny container
+        // overhead counts as video.
         if (probe.VideoBitrate == null && audioBitrateKnown && ReadBitrate(format) is long total && total > audioBitrate)
         {
             probe.VideoBitrate = total - audioBitrate;
@@ -564,9 +531,8 @@ internal sealed class Opt
     public const int DefaultCrfH264 = 18;
 
     /// <summary>
-    /// Default CRF for HEVC (libx265): 22. x265's CRF numbers run about 4 to 6 higher than x264's for the same look
-    /// (x265 CRF 28 is commonly compared to x264 CRF 23), so 22 is roughly what 18 is for H.264, at a noticeably
-    /// smaller file.
+    /// Default CRF for HEVC (libx265): 22. x265 CRF runs about 4-6 higher than x264's for the same look (x265 28 is
+    /// commonly likened to x264 23), so 22 roughly matches H.264's 18 at a smaller file.
     /// </summary>
     public const int DefaultCrfHevc = 22;
 
@@ -634,8 +600,7 @@ internal sealed class Opt
                     break;
                 case "--audio":
                     o.Audio = Next().ToLowerInvariant();
-                    // Only two modes remain: keep the clip's own sound, or drop it. "auto" is still accepted as
-                    // an alias of "keep" so older command lines keep working (it used to mean "keep if present").
+                    // "auto" is an old alias of "keep", accepted so existing command lines keep working.
                     if (o.Audio == "auto")
                     {
                         o.Audio = "keep";
@@ -706,9 +671,8 @@ internal sealed class Opt
     }
 
     /// <summary>
-    /// Reads "--size WIDTHxHEIGHT", such as 1920x1080 or 1080x1920. Both numbers must be positive and even: the
-    /// output is 4:2:0 (yuv420p), which stores colour at half the width and half the height, so the encoders
-    /// refuse odd sizes, and saying so here is clearer than ffmpeg's error after the probe.
+    /// Reads "--size WIDTHxHEIGHT", such as 1920x1080. Both must be even: 4:2:0 stores colour at half width and
+    /// height, so the encoders refuse odd sizes; failing here is clearer than ffmpeg's error after the probe.
     /// </summary>
     internal static (int Width, int Height) ParseSize(string text)
     {

@@ -18,17 +18,12 @@ namespace VideoLoop.Prep;
 internal sealed class EncodeProgressDisplay
 {
     /// <summary>
-    /// Fastest rate at which the terminal line is redrawn: at most every 500 ms, i.e. twice a second. ffmpeg
-    /// itself reports about twice a second, so this mostly matters when blocks arrive in bursts; it keeps the
-    /// numbers readable instead of flickering, and keeps console writes (slow on Windows) cheap.
+    /// Minimum time between terminal redraws: keeps the numbers readable when ffmpeg's blocks arrive in bursts and
+    /// console writes (slow on Windows) cheap.
     /// </summary>
     private static readonly TimeSpan RedrawInterval = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>
-    /// When the output is redirected, a line is printed each time the encode passes another multiple of this
-    /// many percent: 5 % gives at most 20 lines for the whole encode, enough to follow it without flooding
-    /// the log.
-    /// </summary>
+    /// <summary>Redirected output prints one line per this many percent: at most 20 lines per encode.</summary>
     private const double RedirectedStepPercent = 5.0;
 
     /// <summary>The step number of 100 %: 100 / 5 = 20.</summary>
@@ -84,8 +79,7 @@ internal sealed class EncodeProgressDisplay
             return;
         }
 
-        // floor(percent / 5): 0 below 5 %, 1 from 5 %, 2 from 10 % ... 20 at 100 %. A line is printed only
-        // when this goes up, so at most one line per 5 % step however often ffmpeg reports.
+        // floor(percent / 5): 0 below 5 %, 1 from 5 % ... 20 at 100 %; print only when it goes up.
         int step = (int)Math.Floor(progress.Percent / RedirectedStepPercent);
         if (step > lastStep)
         {
@@ -112,8 +106,7 @@ internal sealed class EncodeProgressDisplay
         }
         else if (!interactive && succeeded && lastStep < FinalStep)
         {
-            // The last block usually ends a fraction of a frame short of the computed length (for example
-            // 99.98 %), so the "100 %" step line was never printed; show the final state once.
+            // The last block usually ends a fraction of a frame short (e.g. 99.98 %), so 100 % was never printed.
             output.WriteLine(Describe());
         }
 
@@ -138,9 +131,8 @@ internal sealed class EncodeProgressDisplay
     }
 
     /// <summary>
-    /// Rewrites the current terminal line: '\r' moves the cursor back to the start of the line, then the new
-    /// text is written, padded with spaces to at least the length of the previous text so no leftover
-    /// characters remain (for example when "ETA 10m 05s" becomes "ETA 9m 59s").
+    /// Rewrites the terminal line: '\r' returns the cursor, and padding to the previous length wipes leftover
+    /// characters (e.g. "ETA 10m 05s" becoming "ETA 9m 59s").
     /// </summary>
     private void Draw(string text)
     {

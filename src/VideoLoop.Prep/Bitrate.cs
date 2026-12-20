@@ -11,37 +11,27 @@ namespace VideoLoop.Prep;
 ///      1 Mbit/s. When the output has fewer pixels per second than the source (smaller picture, lower frame rate, or
 ///      both), the source bitrate is first scaled down by the same ratio.
 ///
-/// Why: re-encoding can never add detail that is not in the source. Every bit spent above what the source itself had
-/// only describes the source's compression artefacts more precisely and makes a bigger file; it does not make the
-/// picture any better. A fixed 10 Mbit/s cap with CRF 18 easily lets a 3 Mbit/s phone or stock clip come out at two
-/// or three times its size. Downscaling (for example 4K to 1080p, a quarter of the pixels) or dropping frames (60 to
-/// 30 fps) leaves proportionally fewer pixels to describe, so proportionally fewer bits are needed for the same look.
-/// The output is never scaled UP in bits when the output has more pixels per second than the source (an upscale adds
-/// pixels but no detail), so the source rate is kept unchanged in that case.
-///
-/// The CRF still decides the quality; this is only the ceiling. On calm scenes the encoder stays well below it.
+/// Why: re-encoding cannot add detail, so bits above the source's own only encode its artefacts more precisely
+/// and make a bigger file. Fewer output pixels per second need proportionally fewer bits; an upscale adds no detail,
+/// so the rate is never scaled up. CRF still decides quality; this is only the ceiling.
 /// </summary>
 internal static class Bitrate
 {
     /// <summary>
-    /// The default and highest automatic peak: 10 Mbit/s. This was the tool's fixed <c>--maxrate</c> before, and is
-    /// plenty for 1080p60 at CRF 18. It is far below what H.264 level 4.2 (62.5 Mbit/s for High profile) and HEVC
-    /// level 4.1 Main tier (20 Mbit/s) allow, so the output always stays decodable on the Pi.
+    /// Default and highest automatic peak, 10 Mbit/s: plenty for 1080p60 at CRF 18 and well under the limits of
+    /// H.264 level 4.2 High (62.5 Mbit/s) and HEVC level 4.1 Main (20 Mbit/s).
     /// </summary>
     public const long DefaultPeak = 10_000_000;
 
     /// <summary>
-    /// The lowest automatic peak: 1 Mbit/s. A very small or very heavily compressed source (for example 300 kbit/s)
-    /// would otherwise get a ceiling so low that the cross-dissolve at the loop point, where two pictures are blended
-    /// and the encoder briefly needs more bits, turns blocky. 1 Mbit/s is still small for a file and keeps those
-    /// frames clean.
+    /// Lowest automatic peak, 1 Mbit/s: a heavily compressed source would otherwise get a ceiling so low that the
+    /// loop-point cross-dissolve (two pictures blended) turns blocky.
     /// </summary>
     public const long MinPeak = 1_000_000;
 
     /// <summary>
     /// Reads a rate in bits per second as ffmpeg writes it: a plain number ("5000000"), or a number with a
-    /// "k" (thousand, "8000k"), "M" (million, "10M") or "G" (billion) suffix, upper or lower case. Decimals are
-    /// allowed ("4.5M"). ffmpeg uses powers of 1000 for these suffixes, and so does this.
+    /// "k", "M" or "G" suffix in any case ("8000k", "4.5M"). Like ffmpeg, suffixes are powers of 1000, not 1024.
     /// </summary>
     /// <exception cref="ArgumentException">The text is not a positive rate.</exception>
     public static long Parse(string text)
@@ -111,8 +101,7 @@ internal static class Bitrate
             return (DefaultPeak, "default");
         }
 
-        // Pixels per second: what the encoder actually has to describe. Computed in double because 4K60 is about
-        // 500 million, and the product of the three would be uncomfortably close to int's 2.1 billion limit.
+        // Pixels per second, in double: 4K60 is ~500 million, too close to int's 2.1 billion limit.
         double sourcePixelRate = (double)sourceWidth * sourceHeight * sourceFps;
         double outputPixelRate = (double)width * height * fps;
 

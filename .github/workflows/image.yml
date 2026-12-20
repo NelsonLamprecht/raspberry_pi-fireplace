@@ -14,9 +14,8 @@
 #   - The build job runs with a read-only token; only the small release job, which runs no build code, can write.
 #   - Every image is published with <image>.manifest.txt: commit, base image, package list, uncompressed size and
 #     SHA-256 (see deploy/build-image.sh).
-#   - The release job attests the image and its manifest (GitHub artifact attestations, signed by GitHub with
-#     this workflow's identity), so anyone can check with "gh attestation verify <file> --repo <owner>/<repo>"
-#     that a file was built by this workflow from this repository (see docs/IMAGER.md).
+#   - The release job attests the image and manifest, so "gh attestation verify <file> --repo <owner>/<repo>"
+#     proves this workflow built them (see docs/IMAGER.md).
 #   - The base Raspberry Pi OS image is the one pinned in deploy/base-image.env (URL and SHA-256), not whatever
 #     is current on the day of the build.
 #   - Every action is pinned to a full commit SHA (a tag can be moved; a commit cannot), with the version in a
@@ -40,6 +39,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
+    # apt in the chroot, initramfs rebuilds and xz of a multi-GB image take most of an hour.
     timeout-minutes: 90
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -83,7 +83,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             VERSION="${GITHUB_REF_NAME#image-v}"
           else
-            VERSION="dev-${GITHUB_SHA::7}"
+            VERSION="dev-${GITHUB_SHA::7}" # first 7 hex digits, git's usual short commit
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -117,9 +117,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # The only job that may write: it creates the release and attaches the files. id-token and attestations let
-    # it sign the build provenance attestations: id-token fetches the short-lived OIDC token that proves the
-    # workflow's identity to GitHub's signing service, attestations stores the result on the repository.
+    # The only job that may write. id-token: the OIDC token proving this workflow's identity to GitHub's signing
+    # service; attestations: store the signed result on the repository.
     permissions:
       contents: write
       id-token: write
@@ -171,9 +170,8 @@ jobs:
           title="Video Loop image $VERSION"
           notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file, and that GitHub built it here with: gh attestation verify <file> --repo $GITHUB_REPOSITORY. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card."
 
-          # A release for this tag may already exist, for example one created on GitHub's site before this build
-          # finished. Upload into it only while it has no files: a published image is never replaced (no
-          # --clobber), so the files behind a tag cannot change after cards were written from them.
+          # A release for this tag may already exist (created on the site). Upload only while it has no files: a
+          # published image is never replaced (no --clobber).
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             count="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
             if [ "$count" -ne 0 ]; then

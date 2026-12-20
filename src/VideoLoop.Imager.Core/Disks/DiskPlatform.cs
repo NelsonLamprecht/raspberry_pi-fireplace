@@ -11,11 +11,11 @@ namespace VideoLoop.Imager;
 public abstract class DiskPlatform
 {
     /// <summary>
-    /// Disks accept writes only in whole sectors. SD cards use 512-byte sectors; 4 MiB is a multiple of
-    /// every sector size in use and big enough that each write call moves a lot of data.
+    /// Copy unit: 4 MiB is a multiple of every sector size in use and big enough that each write moves a lot of data.
     /// </summary>
     protected const int ChunkBytes = 4 * 1024 * 1024;
 
+    /// <summary>Raw disk I/O must be whole sectors; SD cards use 512-byte sectors.</summary>
     protected const int SectorBytes = 512;
 
     /// <summary>The implementation for the operating system we are running on.</summary>
@@ -82,11 +82,8 @@ public abstract class DiskPlatform
             throw new IOException("The card changed since it was chosen. Choose it again.");
         }
 
-        // The same for its serial number or other stable identifier (see DiskInfo.Serial). Compared whenever
-        // either side has one: one empty and the other not also means the device changed. Where the platform
-        // reports none at all (both empty), the size above is all there is to compare. For a USB card reader the
-        // identifier usually belongs to the reader, not the card, so a card swapped within one reader is caught
-        // only by its size; a built-in SD slot on Linux reports the card's own serial.
+        // Same for the serial (see DiskInfo.Serial); one empty and one not also counts as changed. A USB reader's
+        // serial is usually the reader's own, so a swap within one reader is caught only by the size.
         if (fresh.Serial != chosen.Serial)
         {
             throw new IOException("The card changed since it was chosen (its serial number or identifier is different). Choose it again.");
@@ -128,8 +125,7 @@ public abstract class DiskPlatform
             hash.AppendData(buffer, 0, filled);
             _chunkHashes.Add(SHA256.HashData(buffer.AsSpan(0, filled)));
 
-            // Pad a short last piece with zeros to a whole sector. Raspberry Pi images are always a whole
-            // number of sectors, so in practice this never happens.
+            // Pad a short last piece with zeros up to a whole sector (Pi images are whole sectors, so rarely needed).
             var toWrite = (filled + SectorBytes - 1) / SectorBytes * SectorBytes;
             Array.Clear(buffer, filled, toWrite - filled);
             target.Write(buffer, 0, toWrite);
@@ -177,7 +173,7 @@ public abstract class DiskPlatform
         Report.ProgressDone();
         if (firstBad >= 0)
         {
-            Report.Warning($"The card first differs from what was written in the 4 MiB piece starting {firstBad / 1_048_576} MiB into the image.");
+            Report.Warning($"The card first differs from what was written in the 4 MiB piece starting {firstBad / 1_048_576} MiB into the image."); // 1024 x 1024
         }
 
         return Convert.ToHexStringLower(hash.GetHashAndReset());

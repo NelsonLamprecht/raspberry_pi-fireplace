@@ -24,9 +24,8 @@ internal static partial class TimeText
     private const double SecondsPerHour = 3600;
 
     /// <summary>
-    /// The unit form: optional hours, then optional minutes, then optional seconds, each a number such as "1" or
-    /// "2.5" followed by its letter. At least one part must be present; that is checked after matching, because a
-    /// regular expression made only of optional parts also matches the empty string.
+    /// The unit form: optional h, m, s parts in that order, each a number like "2.5" plus its letter. An all-optional
+    /// regex also matches "", so "at least one part" is checked by the caller.
     /// </summary>
     [GeneratedRegex(@"^(?:(?<h>\d+(?:\.\d+)?)h)?(?:(?<m>\d+(?:\.\d+)?)m)?(?:(?<s>\d+(?:\.\d+)?)s)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex UnitForm();
@@ -57,8 +56,7 @@ internal static partial class TimeText
         }
         else if (ClockForm().Match(t) is { Success: true } clock)
         {
-            // 3. Clock form. The range checks catch typos such as "10:75" (75 seconds) or "1:75:00" (75 minutes
-            //    after a full hour), which most likely meant something else.
+            // 3. Clock form. Range checks catch typos such as "10:75" or "1:75:00".
             bool hasHours = clock.Groups["h"].Success;
             double h = Part(clock, "h");
             double m = Part(clock, "m");
@@ -92,9 +90,9 @@ internal static partial class TimeText
     public static string Format(double seconds, bool withHours)
     {
         long total = (long)Math.Round(Math.Max(0, seconds));
-        long h = total / 3600;           // 3600 seconds in an hour
-        long m = total / 60 % 60;        // whole minutes, then what is left after the whole hours
-        long s = total % 60;             // what is left after the whole minutes
+        long h = total / 3600;           // seconds per hour
+        long m = total / 60 % 60;        // minutes left after the whole hours
+        long s = total % 60;             // seconds left after the whole minutes
         var inv = CultureInfo.InvariantCulture;
         if (withHours)
         {

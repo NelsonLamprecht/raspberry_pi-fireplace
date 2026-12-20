@@ -6,29 +6,23 @@ using Microsoft.Win32.SafeHandles;
 namespace VideoLoop.Host;
 
 /// <summary>
-/// A tiny log of player events (host start, every mpv start, every stop or failure and the restart that follows)
-/// that survives power cuts. The system journal is kept in RAM (the read-only overlay keeps / in RAM anyway; see
-/// deploy/journald-videoloop.conf), so after the power is pulled it is gone; this file sits on the boot partition,
-/// which stays writable and can be read on any PC, so "did the player keep crashing last night?" can still be
-/// answered.
+/// A tiny log of player events (host start, mpv starts, stops, failures, restarts) that survives power cuts. The
+/// journal is in RAM (see deploy/journald-videoloop.conf); this file sits on the writable boot partition, readable
+/// on any PC.
 ///
 /// One line per event:
 ///   2026-12-20T18:04:11Z boot=3f2c9a1e up=37s mpv-started pid=812
-/// The date comes from the Pi's clock, which may be wrong without network (the Pi 4 has no battery-backed clock,
-/// so it can even say 1970). The boot ID (first 8 characters of /proc/sys/kernel/random/boot_id) and the seconds
-/// since power-on are always right, so lines can be grouped per boot and ordered within one.
+/// The date may be wrong without network (no battery-backed clock on the Pi 4); the boot ID and seconds since
+/// power-on are always right, so lines can be grouped per boot and ordered within one.
 ///
-/// Size: when a line would take the file past <see cref="PlayerOptions.EventsLogMaxBytes"/> (256 KB by default),
-/// the file becomes events.log.1 (replacing the previous one) and a new events.log is started, so the two together
-/// never use more than about twice the limit on the boot partition.
+/// Size: past <see cref="PlayerOptions.EventsLogMaxBytes"/> the file rotates to events.log.1, so both together
+/// stay under about twice the limit.
 ///
-/// Permissions: the host runs as the unprivileged videoloop user, which cannot write to the FAT boot partition, so
-/// on the Pi systemd opens events.log and events.log.1 as root and passes them in (OpenFile= in
-/// deploy/videoloop.service). With those, rotation copies events.log into events.log.1 and empties events.log
-/// instead of renaming (renaming needs write access to the folder). Without them (running by hand, a path of your
-/// own, or an older systemd) the file is opened by path and rotated by renaming.
+/// Permissions: the unprivileged videoloop user cannot write the FAT boot partition, so systemd opens both files as
+/// root and passes them in (OpenFile= in deploy/videoloop.service). Then rotation copies and truncates, since
+/// renaming needs folder write access. Without passed files (by hand, other path) it opens by path and renames.
 ///
-/// Writing must never get in the way of playing: every failure is logged once as a warning and otherwise ignored.
+/// Writing never gets in the way of playing: the first failure is logged as a warning, the rest ignored.
 /// </summary>
 internal sealed class EventLog : IDisposable
 {
@@ -93,6 +87,7 @@ internal sealed class EventLog : IDisposable
             return;
         }
 
+        // TickCount64 is milliseconds since boot.
         var line = FormatLine(DateTimeOffset.UtcNow, _bootId, Environment.TickCount64 / 1000, evt, details);
         var bytes = Encoding.UTF8.GetBytes(line);
         lock (_gate)
@@ -129,9 +124,8 @@ internal sealed class EventLog : IDisposable
     }
 
     /// <summary>
-    /// Writes through the files systemd opened. Rotation cannot rename (no write access to the folder), so it
-    /// copies events.log over events.log.1 and empties events.log; the copy is flushed to the card before
-    /// events.log is emptied, so a power cut in between leaves the events in both files rather than in neither.
+    /// Writes through the files systemd opened. Rotation copies events.log over events.log.1, flushes it to the
+    /// card, then empties events.log, so a power cut in between leaves the events in both files, never neither.
     /// </summary>
     private void WritePassed(byte[] bytes, FileStream current, FileStream old)
     {
@@ -179,10 +173,9 @@ internal sealed class EventLog : IDisposable
     }
 
     /// <summary>
-    /// The two files systemd opened for this service (OpenFile= in videoloop.service), when it did and they are
-    /// the configured path and its .1. systemd describes them in environment variables: LISTEN_PID (they are for
-    /// this process only), LISTEN_FDS (how many, starting at descriptor 3) and LISTEN_FDNAMES (their names, in
-    /// order, separated by colons). Null when they are missing, for another process, or for another path.
+    /// The two files systemd opened (OpenFile= in videoloop.service), if they are the configured path and its .1.
+    /// systemd's sd_listen_fds protocol: LISTEN_PID (meant for this process), LISTEN_FDS (count, from fd 3) and
+    /// LISTEN_FDNAMES (colon-separated names in fd order). Null when missing, for another process, or another path.
     /// </summary>
     private static (FileStream, FileStream)? PassedFiles(string path, ILogger log)
     {
@@ -216,12 +209,11 @@ internal sealed class EventLog : IDisposable
             return null;
         }
 
-        // Descriptors passed by systemd are inherited by every program started from here, mpv included. mpv has no
-        // business with them, so mark them close-on-exec: they then stay open in the host only.
+        // Close-on-exec so mpv (and anything else started from here) does not inherit them.
         CloseOnExec(currentFd);
         CloseOnExec(oldFd);
 
-        // bufferSize 0: no buffering in .NET, each line goes straight to the file and is then flushed to the card.
+        // bufferSize 0: no .NET buffering; each line goes straight to the file and is flushed to the card.
         var current = new FileStream(new SafeFileHandle(currentFd, ownsHandle: true), FileAccess.ReadWrite, bufferSize: 0);
         var old = new FileStream(new SafeFileHandle(oldFd, ownsHandle: true), FileAccess.ReadWrite, bufferSize: 0);
         return (current, old);

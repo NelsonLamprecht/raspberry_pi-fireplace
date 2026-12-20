@@ -89,17 +89,13 @@ internal sealed class PlayerOptions
     // ---------------------------------------------------------------- event log
 
     /// <summary>
-    /// A small log of player starts, restarts and failures that survives power cuts (the system journal is kept in
-    /// RAM). The default is on the boot partition, so it can also be read on a PC, as videoloop/events.log. Empty
-    /// switches it off. On the Pi, systemd opens this exact path for the player (OpenFile= in videoloop.service);
-    /// any other path must be writable by the videoloop user. See EventLog.
+    /// The power-cut-proof event log (see EventLog), on the boot partition so a PC can read it. Empty = off.
+    /// systemd opens this exact path (OpenFile= in videoloop.service); any other must be writable by videoloop.
     /// </summary>
     public string EventsLogPath { get; set; } = "/boot/firmware/videoloop/events.log";
 
     /// <summary>
-    /// When events.log would grow past this many bytes it becomes events.log.1 (replacing the older one) and a new
-    /// one is started. 256 KB is several thousand lines, months of normal running, and the two files together stay
-    /// a negligible part of the boot partition.
+    /// Rotate events.log to events.log.1 past this size. 256 KiB is several thousand lines, months of normal running.
     /// </summary>
     public long EventsLogMaxBytes { get; set; } = 256 * 1024;
 }

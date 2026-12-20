@@ -18,14 +18,15 @@ public static class Report
     /// <summary>The long step has finished.</summary>
     public static Action ProgressDone { get; set; } = () => Console.WriteLine();
 
+    /// <summary>Minimum ms between redraws (4 a second): no flicker, and console writes do not slow the copy.</summary>
+    private const long RedrawIntervalMs = 250;
+
     private static long lastTick;
 
     private static void ConsoleProgress(string label, long done, long total)
     {
-        // Redrawing at most 4 times a second (every 250 ms) keeps the console from flickering and from
-        // slowing the copy down.
         var now = Environment.TickCount64;
-        if (now - lastTick < 250 && done != total)
+        if (now - lastTick < RedrawIntervalMs && done != total)
         {
             return;
         }

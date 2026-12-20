@@ -1,10 +1,9 @@
 namespace VideoLoop.Imager;
 
 /// <summary>
-/// Reads what Linux says about its disks: /sys/block (one folder per disk, with a sub-folder per partition),
-/// /proc/mounts, /proc/swaps and /dev/disk/by-id. Every path is taken under <see cref="Root"/>, "/" on a real
-/// system, so the tests can point it at a fake folder tree and check the rules without any real disk. Device
-/// names returned are always the real ones ("/dev/sdb"), whatever the root.
+/// Reads what Linux says about its disks: /sys/block, /proc/mounts, /proc/swaps and /dev/disk/by-id. Paths are
+/// taken under <see cref="Root"/> ("/" for real) so tests can use a fake tree; returned device names are always
+/// the real ones ("/dev/sdb").
 /// </summary>
 internal sealed class LinuxSysfs(string root)
 {
@@ -27,6 +26,7 @@ internal sealed class LinuxSysfs(string root)
     {
         var mounts = ReadMounts();
         var swapsFile = Path.Combine(Root, "proc", "swaps");
+        // /proc/swaps: a header line, then one line per swap area starting with its device path.
         var swaps = File.Exists(swapsFile) ? File.ReadAllLines(swapsFile).Skip(1).Select(l => l.Split(' ')[0]).ToHashSet() : [];
         var disks = new List<DiskInfo>();
         if (!Directory.Exists(SysBlock))
@@ -74,9 +74,8 @@ internal sealed class LinuxSysfs(string root)
     }
 
     /// <summary>
-    /// The disk's partitions, exactly as the kernel lists them: the sub-folders of /sys/block/&lt;disk&gt; that
-    /// hold a "partition" file (sdb1, sdb2; mmcblk0p1). Never a name-prefix match, which for /dev/sda would also
-    /// catch /dev/sdaa, a different disk once more than 26 are attached.
+    /// The disk's partitions as the kernel lists them: sub-folders of /sys/block/&lt;disk&gt; holding a "partition"
+    /// file. Not a name-prefix match, which for sda would also catch sdaa (a 27th disk).
     /// </summary>
     public List<string> PartitionNames(string diskName)
     {
@@ -130,7 +129,10 @@ internal sealed class LinuxSysfs(string root)
         return names.Count == 0 ? "" : "by-id:" + string.Join(",", names);
     }
 
-    /// <summary>Device → folders it is mounted on, from /proc/mounts. Spaces in paths are written there as \040.</summary>
+    /// <summary>
+    /// Device → folders it is mounted on, from /proc/mounts ("device mountpoint fstype options ..."; spaces in
+    /// paths are written as the octal escape \040).
+    /// </summary>
     public Dictionary<string, List<string>> ReadMounts()
     {
         var mounts = new Dictionary<string, List<string>>(StringComparer.Ordinal);

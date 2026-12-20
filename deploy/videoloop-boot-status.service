@@ -1,10 +1,8 @@
 # Runs deploy/boot-status.sh once, on the first boot AFTER the first-boot setup, to record on the boot
 # partition whether the read-only overlay really came up (videoloop/boot2-status.txt, readable on any PC).
 #
-# firstboot.sh enables this unit just before it switches the overlay on. From then on the root file system is
-# read-only, so the unit cannot disable itself in a way that survives a restart. Instead the file it writes on
-# the (still writable) boot partition is its "done" marker: ConditionPathExists=! skips the unit on every later
-# boot. Delete boot2-status.txt on a PC to have it recorded again at the next boot.
+# With root read-only the unit cannot durably disable itself, so the file it writes on the writable boot partition
+# is its "done" marker (ConditionPathExists=!). Delete boot2-status.txt to record again at the next boot.
 [Unit]
 Description=Video Loop: record the read-only overlay state once, on the boot after first boot
 # The boot partition must be mounted to read the marker and write the record.

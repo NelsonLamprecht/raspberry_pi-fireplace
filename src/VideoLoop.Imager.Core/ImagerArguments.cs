@@ -1,9 +1,8 @@
 namespace VideoLoop.Imager;
 
 /// <summary>
-/// The imager's command line. Anything it does not recognise is an error rather than being ignored: a mistyped
-/// option ("--os-imgae") that was silently skipped would write cards with an image or video the user did not
-/// ask for, and every card is meant to be traceable to exactly what was chosen.
+/// The imager's command line. Unknown arguments are errors: a silently skipped typo ("--os-imgae") would write
+/// cards with an image or video nobody chose.
 /// </summary>
 public sealed class ImagerArguments
 {
