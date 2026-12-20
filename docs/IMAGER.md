@@ -175,6 +175,18 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | `ReadOnlyOverlay` | true | After a successful first boot, mount the root file system read-only with writes in RAM (see [Read-only overlay](#read-only-overlay)) |
 | `MaxDiskSizeGb` | 64 | Biggest disk ever offered |
 
+## Alternative: manual install on an existing Raspberry Pi OS
+
+Instead of writing a Video Loop image, you can install the player on a Pi that already runs Raspberry Pi OS Lite (64-bit) with SSH switched on. From the repository root on your PC (needs the .NET 11 SDK; the Pi needs no .NET):
+
+```bash
+./deploy/publish.sh   # Windows: .\deploy\publish.ps1
+scp -r artifacts/pi out/loop.mkv <user>@<host>.local:~/
+ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./install.sh ../loop.mkv ./VideoLoopHost'
+```
+
+`publish` builds the host for the Pi and gathers it with the installer, service and sound setting into `artifacts/pi`; `out/loop.mkv` is the clip made by Prep. The installer needs network on the Pi (it installs mpv with `apt`). A Pi installed this way does not get the read-only overlay or a `provenance.json`. What the installer does, and how to replace the clip later: [VIDEO.md, section 4](VIDEO.md#4-install-on-the-pi).
+
 ## Limits worth knowing
 
 - The card gets whatever Raspberry Pi OS and mpv were current when the release image was built. For newer ones, build a new release.

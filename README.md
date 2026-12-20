@@ -4,19 +4,33 @@ Turn a Raspberry Pi 4B into a single-purpose video loop player: on boot it plays
 
 Use any video clip. A small C# tool prepares it for the Pi: it blends the end into the start so the loop has no visible jump, converts it to 1080p H.264, and keeps the clip's own sound looped with the same cross-fade. The Pi then runs a small .NET host from boot that plays it with `mpv` straight to the screen, with no desktop, and restarts the player if it ever stops.
 
-```bash
-# 1. on your PC (needs the .NET SDK and ffmpeg); output goes to out/, which git ignores
-dotnet run --project src/VideoLoop.Prep -c Release -- --input pexels-loop.mp4 --out out/loop.mkv
+Quick start, from the repository root on your PC (needs the .NET 11 SDK; Prep also needs ffmpeg):
 
-# 2. build the Pi host, copy to the Pi and install
-./deploy/publish.sh   # Windows: .\deploy\publish.ps1
-scp -r artifacts/pi out/loop.mkv <user>@<host>.local:~/
-ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./install.sh ../loop.mkv ./VideoLoopHost'
-```
+1. **Prepare the clip** with Prep. The output goes to `out/`, which git ignores; Prep creates the folder.
 
-Step by step, with settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md)**.
+   ```bash
+   dotnet run --project src/VideoLoop.Prep -c Release -- --input clip.mp4 --out out/loop.mkv
+   ```
 
-Or skip the manual install: the **imager** writes a prebuilt Raspberry Pi OS image with the player and mpv preinstalled straight to an SD card, adds your video, Wi-Fi and SSH settings, and the first boot needs no network. Once set up, the card runs read-only (writes go to RAM), so pulling the power cannot corrupt it. The image is built by GitHub Actions and published as a release. It runs on the command line on Windows, macOS and Linux: **[docs/IMAGER.md](docs/IMAGER.md)**.
+2. **Write an SD card** with the imager. Optionally copy `src/VideoLoop.Imager/imager.example.json` to `imager.json` in the repository root first and fill in your settings (Wi-Fi name and country, time zone, SSH keys); it is ignored by git. The imager downloads the newest `image-v*` release image (or the release pinned with `ImageTag`), writes it to the card with your video and settings, and reads it back to check it. Writing a disk needs administrator rights.
+
+   Windows, in PowerShell run as administrator:
+
+   ```powershell
+   dotnet run --project src/VideoLoop.Imager -- --video out/loop.mkv
+   ```
+
+   Linux or macOS:
+
+   ```bash
+   sudo dotnet run --project src/VideoLoop.Imager -- --video out/loop.mkv
+   ```
+
+   Add `--config <file>` for another settings file, `--image-tag image-vX.Y.Z` to pin a release, or `--list` to see which disks it offers.
+
+3. **Put the card in the Pi and power it on.** The first boot needs no network: it sets up the card, restarts once, and the loop starts. From then on the card runs read-only (writes go to RAM), so pulling the power cannot corrupt it. The boot partition keeps `videoloop/provenance.json` (how the card was written) and `videoloop/firstboot-log.txt` (what the first boot did), readable on any PC.
+
+The imager runs on Windows, macOS and Linux. Settings, safety checks, building the image, and the alternative of installing by hand on an existing Raspberry Pi OS: **[docs/IMAGER.md](docs/IMAGER.md)**. Preparing clips, player settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md)**.
 
 Every card is traceable: the image carries a manifest (git commit, base image, every package and version), and the imager writes a `provenance.json` (imager version, release, image and video SHA-256s, settings without secrets) to each card and to `out/cards/` in the repository. Pin a release with `ImageTag` so a whole batch of cards is identical. See [Provenance](docs/IMAGER.md#provenance-tracing-a-card) and [Pinning a release](docs/IMAGER.md#pinning-a-release).
 
