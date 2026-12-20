@@ -77,7 +77,20 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             prerelease=(--prerelease)
           fi
-          gh release create "$GITHUB_REF_NAME" out/videoloop-*.img.xz out/videoloop-*.img.xz.sha256 \
-            --title "Video Loop image $VERSION" \
-            --notes "Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled. Write it to the SD card and add your video and settings with the Video Loop prep tool; the first boot then installs nothing and needs no network. Check the download against the .sha256 file. Base image details are in /opt/videoloop/IMAGE-VERSION on the card." \
-            "${prerelease[@]}"
+          title="Video Loop image $VERSION"
+          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file. Base image details are in /opt/videoloop/IMAGE-VERSION on the card."
+          # A release for this tag may already exist, for example one created on
+          # GitHub's site before this build finished. gh release create would fail
+          # on it, so upload into the existing release and update its details instead.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" out/videoloop-*.img.xz out/videoloop-*.img.xz.sha256 --clobber
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "$title" \
+              --notes "$notes" \
+              "${prerelease[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" out/videoloop-*.img.xz out/videoloop-*.img.xz.sha256 \
+              --title "$title" \
+              --notes "$notes" \
+              "${prerelease[@]}"
+          fi
