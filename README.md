@@ -18,6 +18,23 @@ Step by step, with settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md
 
 Or skip the manual install: the **imager** writes Raspberry Pi OS straight to an SD card with the player, your video, Wi-Fi and SSH already set up, and mpv bundled so the first boot needs no network. It runs on Windows, macOS and Linux, with a window or on the command line: **[docs/IMAGER.md](docs/IMAGER.md)**.
 
+## Preparing a clip
+
+Prepare any clip the Pi cannot decode in hardware, such as AV1 (the Pi 4 has no AV1 hardware decoder). From the repository root, in PowerShell:
+
+```powershell
+# H.264 (the default)
+dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\loop.mkv
+
+# HEVC: smaller file, decoded in hardware on the Pi 4 and Pi 5
+dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\loop.mkv --codec hevc
+
+# smaller still: lower frame rate, higher CRF (default CRF is 18 for H.264, 22 for HEVC)
+dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\loop.mkv --codec hevc --fps 30 --crf 24
+```
+
+Then choose `loop.mkv` as the **Video file** in the imager. More examples: [docs/VIDEO.md](docs/VIDEO.md#preparing-a-clip-examples).
+
 ## What is in the repository
 
 | Path | What it is |

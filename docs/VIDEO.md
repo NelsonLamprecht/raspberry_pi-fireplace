@@ -43,6 +43,37 @@ Other options: `--codec hevc` (smaller file, slower encode), `--crf 16` (better 
 
 Preview `video.mkv` on your PC with any video player set to repeat, and listen to the loop point.
 
+### Preparing a clip: examples
+
+Run these from the repository root. They are written for Windows PowerShell; on Linux or macOS use `/` instead of `\`. Everything after `--` goes to the tool, not to `dotnet`.
+
+**When you need to prepare a clip.** The Pi plays a file smoothly only if it can decode it in hardware. A source in a codec the Pi has no decoder for needs preparing; the main example is **AV1**, because the Pi 4 has no AV1 hardware decoder. Preparing re-encodes the clip to H.264 or HEVC, which the Pi can play.
+
+Default H.264 (no `--codec`):
+
+```powershell
+dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\loop.mkv
+```
+
+HEVC, which gives a smaller file and is decoded in hardware on both the Pi 4 and the Pi 5 (the Pi 5 has no H.264 hardware decoder):
+
+```powershell
+dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\loop.mkv --codec hevc
+```
+
+**A smaller file.** Two options trade quality for size:
+
+- `--fps 30` lowers the frame rate (by default the clip's own rate is kept, up to 60 fps at 1080p).
+- `--crf 24` raises the CRF. A higher CRF gives a smaller file at lower quality. The default is 18 for H.264 and 22 for HEVC.
+
+Both together, with HEVC:
+
+```powershell
+dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\loop.mkv --codec hevc --fps 30 --crf 24
+```
+
+**Then write the card.** Open the imager (see [IMAGER.md](IMAGER.md)) and choose `loop.mkv` as the **Video file** (on the command line: `--video .\loop.mkv`).
+
 ## 3. One-time setup of the Pi
 
 Use **Raspberry Pi OS Lite (64-bit)** (Debian 13 "Trixie"). It has no desktop, uses about 2 GB of the 16 GB card, and the Pi's video and HDMI sound drivers work out of the box, so it is the least work to get right. Ubuntu Server 26.04 LTS for Raspberry Pi should also work with the same steps (it uses `apt` and systemd too), but it is heavier and boots slower.
