@@ -41,19 +41,6 @@ public static class BootPartition
             CopyFile(source, Path.Combine(folder, name));
         }
 
-        if (payload.DebFolder is not null)
-        {
-            // The local repository: the .deb files plus the "Packages" index naming them. Copied byte for byte
-            // under the exact same names, because the index refers to each file by name ("Filename: ./x.deb")
-            // and lists its size and SHA-256.
-            var debs = Path.Combine(folder, "debs");
-            Directory.CreateDirectory(debs);
-            foreach (var file in payload.RepositoryFiles())
-            {
-                File.Copy(file, Path.Combine(debs, Path.GetFileName(file)), overwrite: true);
-            }
-        }
-
         WriteText(Path.Combine(folder, "appsettings.json"), AppSettings(payload.HostAppSettings, s));
         WriteText(Path.Combine(folder, "asound.conf"), AsoundConf(s));
 
@@ -181,32 +168,13 @@ public static class BootPartition
 }
 
 /// <summary>The files that go into the "videoloop" folder on the boot partition.</summary>
-/// <param name="Files">Source file and the name it gets on the card: host program, video, scripts, service file.</param>
+/// <param name="Files">Source file and the name it gets on the card: the first-boot script and the video.</param>
 /// <param name="HostAppSettings">The host's appsettings.json (src/VideoLoop.Host) the card's copy is based on.</param>
-/// <param name="DebFolder">
-/// Folder holding the offline install's local repository (.deb files and their "Packages" index), or null to use
-/// apt on first boot.
-/// </param>
-public sealed record Payload(IReadOnlyList<(string Source, string Name)> Files, string HostAppSettings, string? DebFolder)
+public sealed record Payload(IReadOnlyList<(string Source, string Name)> Files, string HostAppSettings)
 {
-    /// <summary>The files of the local repository in <see cref="DebFolder"/>: every .deb plus the Packages index.</summary>
-    public IEnumerable<string> RepositoryFiles()
-    {
-        if (DebFolder is null)
-        {
-            return [];
-        }
-
-        var index = Path.Combine(DebFolder, OfflinePackages.PackagesFileName);
-        var debs = Directory.EnumerateFiles(DebFolder, "*.deb");
-        return File.Exists(index) ? debs.Append(index) : debs;
-    }
-
     public long TotalBytes()
     {
-        var debs = RepositoryFiles().Sum(f => new FileInfo(f).Length);
-
         // 1 MB on top for the small generated files and FAT32's per-file overhead.
-        return Files.Sum(f => new FileInfo(f.Source).Length) + debs + 1_000_000;
+        return Files.Sum(f => new FileInfo(f.Source).Length) + 1_000_000;
     }
 }

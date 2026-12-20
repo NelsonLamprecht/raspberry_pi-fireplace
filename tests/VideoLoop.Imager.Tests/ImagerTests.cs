@@ -33,332 +33,6 @@ public class HashingTests
     }
 }
 
-public class DebVersionTests
-{
-    [Theory]
-    [InlineData("1.0~rc1", "1.0")]
-    [InlineData("1.9", "1.10")]
-    [InlineData("2.0", "1:0.1")]
-    [InlineData("1.0-1", "1.0-1+rpt1")]
-    [InlineData("2.41-12", "2.41-12+deb13u1")]
-    [InlineData("1.0a", "1.0+")]
-    [InlineData("7:7.1.1-1+b1", "7:7.1.1-1+rpt1")]
-    public void OlderSortsFirst(string older, string newer)
-    {
-        Assert.True(DebVersion.Compare(older, newer) < 0);
-        Assert.True(DebVersion.Compare(newer, older) > 0);
-    }
-
-    [Fact]
-    public void EqualVersionsCompareEqual()
-    {
-        Assert.Equal(0, DebVersion.Compare("1:2.0-1", "1:2.0-1"));
-        Assert.Equal(0, DebVersion.Compare("1.01", "1.1"));
-    }
-}
-
-public class ResolverTests
-{
-    private const string Packages = """
-        Package: mpv
-        Version: 0.40.0-1
-        Priority: optional
-        Depends: libmpv2 (= 0.40.0-1), libc6 (>= 2.38), libasound2t64 | liboss
-        Recommends: yt-dlp
-        Filename: pool/main/m/mpv/mpv_0.40.0-1_arm64.deb
-        Size: 100
-        SHA256: aa
-
-        Package: libmpv2
-        Version: 0.40.0-1
-        Priority: optional
-        Depends: libavcodec61 (>= 7:7.0), libgl1
-        Filename: pool/main/m/mpv/libmpv2_0.40.0-1_arm64.deb
-        Size: 200
-        SHA256: bb
-
-        Package: libavcodec61
-        Version: 7:7.1.1-1
-        Priority: optional
-        Filename: pool/main/f/ffmpeg/libavcodec61_7.1.1-1_arm64.deb
-        Size: 300
-        SHA256: cc
-
-        Package: libglvnd-gl
-        Version: 1.7.0-1
-        Priority: optional
-        Provides: libgl1
-        Filename: pool/main/libg/libglvnd-gl_1.7.0-1_arm64.deb
-        Size: 50
-        SHA256: dd
-
-        Package: libc6
-        Version: 2.41-12
-        Priority: required
-        Filename: pool/main/g/glibc/libc6_2.41-12_arm64.deb
-        Size: 999
-        SHA256: ee
-
-        Package: libasound2t64
-        Version: 1.2.14-1
-        Priority: optional
-        Filename: pool/main/a/alsa-lib/libasound2t64_1.2.14-1_arm64.deb
-        Size: 60
-        SHA256: ff
-
-        Package: alsa-utils
-        Version: 1.2.14-1
-        Priority: optional
-        Depends: libasound2t64
-        Filename: pool/main/a/alsa-utils/alsa-utils_1.2.14-1_arm64.deb
-        Size: 70
-        SHA256: 11
-        """;
-
-    // The Raspberry Pi archive's build of the same library, with a higher version: it must win.
-    private const string PiPackages = """
-        Package: libavcodec61
-        Version: 7:7.1.1-1+rpt1
-        Priority: optional
-        Filename: pool/main/f/ffmpeg/libavcodec61_7.1.1-1+rpt1_arm64.deb
-        Size: 310
-        SHA256: 99
-        """;
-
-    [Fact]
-    public void ResolvesTheFullClosureIncludingTheBaseSystemAndPrefersTheNewestBuild()
-    {
-        var index = new PackageIndex();
-        index.Add("https://pi.example", PiPackages);
-        index.Add("https://debian.example", Packages);
-
-        var result = index.Resolve(["mpv", "alsa-utils"]);
-        var names = result.Select(p => p.Name).ToList();
-
-        // libc6 is "required" (base system) and still bundled: the image's copy may be older than mpv needs, and
-        // apt simply ignores it in the local repository when the installed one is good enough.
-        Assert.Equal(["alsa-utils", "libasound2t64", "libavcodec61", "libc6", "libglvnd-gl", "libmpv2", "mpv"], names);
-
-        // yt-dlp is only a Recommends, and the install uses --no-install-recommends.
-        Assert.DoesNotContain("yt-dlp", names);
-        Assert.Equal("7:7.1.1-1+rpt1", result.Single(p => p.Name == "libavcodec61").Version);
-        Assert.Equal("https://pi.example/pool/main/f/ffmpeg/libavcodec61_7.1.1-1+rpt1_arm64.deb", result.Single(p => p.Name == "libavcodec61").Url);
-        Assert.Equal("libavcodec61_7.1.1-1+rpt1_arm64.deb", result.Single(p => p.Name == "libavcodec61").FileName);
-    }
-
-    [Fact]
-    public void PackagesFileRewritesFilenameAndKeepsEveryOtherField()
-    {
-        var index = new PackageIndex();
-        index.Add("https://pi.example", PiPackages);
-
-        // Windows line endings in the source index must not leak into the card's index.
-        index.Add("https://debian.example", Packages.Replace("\n", "\r\n"));
-        var bundle = index.Resolve(["alsa-utils"]);
-
-        var text = OfflinePackages.PackagesFileText(bundle);
-
-        Assert.Equal(
-            """
-            Package: alsa-utils
-            Version: 1.2.14-1
-            Priority: optional
-            Depends: libasound2t64
-            Filename: ./alsa-utils_1.2.14-1_arm64.deb
-            Size: 70
-            SHA256: 11
-
-            Package: libasound2t64
-            Version: 1.2.14-1
-            Priority: optional
-            Filename: ./libasound2t64_1.2.14-1_arm64.deb
-            Size: 60
-            SHA256: ff
-
-            """.ReplaceLineEndings("\n"),
-            text);
-        Assert.DoesNotContain("\r", text);
-        Assert.DoesNotContain("pool/", text);
-
-        var path = Path.Combine(Directory.CreateTempSubdirectory("repo-").FullName, OfflinePackages.PackagesFileName);
-        OfflinePackages.WritePackagesFile(bundle, path);
-        Assert.Equal(text, File.ReadAllText(path));
-        Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
-    }
-
-    [Fact]
-    public void MissingDependencyIsAnError()
-    {
-        var index = new PackageIndex();
-        index.Add("https://debian.example", "Package: mpv\nVersion: 1\nDepends: nothere\nFilename: a.deb\nSize: 1\nSHA256: 00\n");
-        Assert.Throws<InvalidOperationException>(() => index.Resolve(["mpv"]));
-    }
-
-    // A trimmed-down image: libc6 and libc-bin are installed at the repository's version, systemd's packages at an
-    // older one, and libasound2t64 (marked "important" here) is not installed at all.
-    private const string UpgradePackages = """
-        Package: player
-        Version: 1.0-1
-        Priority: optional
-        Depends: libc6 (>= 2.36), libsystemd0 (>= 257.9), libasound2t64
-        Filename: pool/main/p/player/player_1.0-1_arm64.deb
-        Size: 10
-        SHA256: 01
-
-        Package: libc6
-        Version: 2.41-12
-        Priority: required
-        Source: glibc
-        Filename: pool/main/g/glibc/libc6_2.41-12_arm64.deb
-        Size: 20
-        SHA256: 02
-
-        Package: libc-bin
-        Version: 2.41-12
-        Priority: required
-        Source: glibc
-        Filename: pool/main/g/glibc/libc-bin_2.41-12_arm64.deb
-        Size: 25
-        SHA256: 07
-
-        Package: libsystemd0
-        Version: 257.9-1
-        Priority: optional
-        Source: systemd
-        Depends: libc6 (>= 2.38)
-        Filename: pool/main/s/systemd/libsystemd0_257.9-1_arm64.deb
-        Size: 30
-        SHA256: 03
-
-        Package: systemd
-        Version: 257.9-1
-        Priority: important
-        Depends: libsystemd0 (= 257.9-1), libcap2
-        Filename: pool/main/s/systemd/systemd_257.9-1_arm64.deb
-        Size: 40
-        SHA256: 04
-
-        Package: libudev1
-        Version: 257.9-1
-        Priority: optional
-        Source: systemd (257.9-1)
-        Filename: pool/main/s/systemd/libudev1_257.9-1_arm64.deb
-        Size: 50
-        SHA256: 05
-
-        Package: libcap2
-        Version: 1:2.75-1
-        Priority: important
-        Filename: pool/main/libc/libcap2/libcap2_2.75-1_arm64.deb
-        Size: 15
-        SHA256: 08
-
-        Package: libasound2t64
-        Version: 1.2.14-1
-        Priority: important
-        Source: alsa-lib
-        Filename: pool/main/a/alsa-lib/libasound2t64_1.2.14-1_arm64.deb
-        Size: 60
-        SHA256: 06
-        """;
-
-    private static readonly Dictionary<string, string> Installed = new()
-    {
-        ["libc6"] = "2.41-12",
-        ["libc-bin"] = "2.41-12",
-        ["libsystemd0"] = "257.8-1",
-        ["systemd"] = "257.8-1",
-
-        // Already at the repository's version, but built from the same source as the older libsystemd0.
-        ["libudev1"] = "257.9-1",
-    };
-
-    private static List<string> ResolveUpgrade(IReadOnlyDictionary<string, string>? installed)
-    {
-        var index = new PackageIndex();
-        index.Add("https://debian.example", UpgradePackages);
-        return index.Resolve(["player"], installed).Select(p => p.Name).ToList();
-    }
-
-    [Fact]
-    public void FullClosureIncludesPackagesTheImageAlreadyHas()
-    {
-        // libc6 is installed at exactly the repository's version and "required", and is bundled anyway.
-        Assert.Contains("libc6", ResolveUpgrade(Installed));
-        Assert.Contains("libc6", ResolveUpgrade(null));
-    }
-
-    [Fact]
-    public void SameSourceSiblingsOfAnInstalledButOlderPackageAreAddedWithTheirDependencies()
-    {
-        var names = ResolveUpgrade(Installed);
-
-        // libsystemd0 is installed at an older version, so every installed package built from systemd comes along:
-        // systemd depends on exactly the libsystemd0 being installed and has to be upgraded with it.
-        Assert.Contains("systemd", names);
-        Assert.Contains("libudev1", names);
-
-        // systemd's own dependency, which nothing else needs, is closed over too.
-        Assert.Contains("libcap2", names);
-    }
-
-    [Fact]
-    public void SiblingsOfAPackageInstalledAtTheBundledVersionAreNotAdded()
-    {
-        // libc6 is installed at the repository's version, so it is no upgrade and libc-bin is not dragged along.
-        Assert.DoesNotContain("libc-bin", ResolveUpgrade(Installed));
-    }
-
-    [Fact]
-    public void UpgradeBundleIsComplete()
-    {
-        Assert.Equal(["libasound2t64", "libc6", "libcap2", "libsystemd0", "libudev1", "player", "systemd"], ResolveUpgrade(Installed));
-    }
-
-    [Fact]
-    public void WithoutTheManifestTheFullClosureIsStillBundledButNoSiblings()
-    {
-        Assert.Equal(["libasound2t64", "libc6", "libsystemd0", "player"], ResolveUpgrade(null));
-    }
-}
-
-public class InstalledPackagesTests
-{
-    private const string Manifest = """
-        Desired=Unknown/Install/Remove/Purge/Hold
-        | Status=Not/Inst/Conf-files/Unpacked/halF-conf/Half-inst/trig-aWait/Trig-pend
-        |/ Err?=(none)/Reinst-required (Status,Err: uppercase=bad)
-        ||/ Name                 Version            Architecture Description
-        +++-====================-==================-============-=================================
-        ii  adduser              3.152              all          add and remove users and groups
-        ii  libc6:arm64          2.41-12+rpt1       arm64        GNU C Library: Shared libraries
-        rc  libold1:arm64        1.0-1              arm64        a removed library with config left
-        ii  systemd              257.8-1~deb13u2    arm64        system and service manager
-
-        """;
-
-    [Fact]
-    public void ParsesInstalledLinesStripsTheArchitectureAndSkipsEverythingElse()
-    {
-        var installed = InstalledPackages.Parse(Manifest);
-
-        Assert.Equal(3, installed.Count);
-        Assert.Equal("3.152", installed["adduser"]);
-        Assert.Equal("2.41-12+rpt1", installed["libc6"]);
-        Assert.Equal("257.8-1~deb13u2", installed["systemd"]);
-        Assert.False(installed.ContainsKey("libold1"));
-    }
-
-    [Fact]
-    public void LocalImageManifestIsLookedForBesideTheImage()
-    {
-        var folder = Path.Combine("cards", "images");
-        var candidates = InstalledPackages.LocalCandidates(Path.Combine(folder, "2025-12-04-raspios-trixie-arm64-lite.img.xz")).ToList();
-
-        Assert.Equal(Path.Combine(folder, "2025-12-04-raspios-trixie-arm64-lite.info"), candidates[0]);
-    }
-}
-
 public class BootPartitionTests : IDisposable
 {
     private readonly string root = Directory.CreateTempSubdirectory("boot-").FullName;
@@ -386,7 +60,7 @@ public class BootPartitionTests : IDisposable
 
         var settings = new ImagerSettings { WifiSsid = "Home", HdmiPort = 1, Volume = 40, Audio = false };
         var answers = new CardAnswers("living-room", null, ["ssh-ed25519 AAAAkey me@pc"], WifiPsk.Derive("Home", "password1"));
-        var payload = new Payload([(script, "install.sh"), (video, "video.mkv")], appSettings, null);
+        var payload = new Payload([(script, "install.sh"), (video, "video.mkv")], appSettings);
 
         BootPartition.Prepare(root, settings, answers, payload);
 
@@ -433,7 +107,7 @@ public class BootPartitionTests : IDisposable
         File.WriteAllText(appSettings, "{}");
         var settings = new ImagerSettings { QuietBoot = false };
         var answers = new CardAnswers("pi", null, [], null);
-        var payload = new Payload([], appSettings, null);
+        var payload = new Payload([], appSettings);
 
         // Twice, as when a card is prepared again: the option must not be repeated.
         BootPartition.Prepare(root, settings, answers, payload);
@@ -443,25 +117,161 @@ public class BootPartitionTests : IDisposable
             "console=tty1 root=PARTUUID=abc rootwait systemd.mask=userconfig.service\n",
             File.ReadAllText(Path.Combine(root, "cmdline.txt")));
     }
+}
+
+public class ReleaseImageTests
+{
+    /// <summary>A SHA-256 as 64 hex digits (256 bits at 4 bits per digit).</summary>
+    private const string Hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    /// <summary>One release as the GitHub API lists it, with the given attached file names.</summary>
+    private static string Release(string tag, string published, bool draft = false, bool prerelease = false, params string[] assets)
+    {
+        var list = string.Join(",", assets.Select(a =>
+            $$"""{ "name": "{{a}}", "size": 1234, "browser_download_url": "https://github.com/o/r/releases/download/{{tag}}/{{a}}" }"""));
+        var publishedJson = published.Length == 0 ? "null" : $"\"{published}\"";
+        return $$"""
+            { "tag_name": "{{tag}}", "name": "Video Loop {{tag}}", "draft": {{(draft ? "true" : "false")}},
+              "prerelease": {{(prerelease ? "true" : "false")}}, "published_at": {{publishedJson}}, "assets": [ {{list}} ] }
+            """;
+    }
+
+    private static string Releases(params string[] releases)
+    {
+        return "[" + string.Join(",", releases) + "]";
+    }
 
     [Fact]
-    public void LocalRepositoryIsCopiedWithItsIndexUnderTheExactFileNames()
+    public void NewestByPublishDateWinsEvenWhenListedSecond()
     {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
-        File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1\n");
-        var appSettings = Path.Combine(source, "appsettings.json");
-        File.WriteAllText(appSettings, "{}");
-        var bundle = Directory.CreateDirectory(Path.Combine(source, "bundle")).FullName;
-        File.WriteAllBytes(Path.Combine(bundle, "libavcodec61_7.1.1-1+rpt1_arm64.deb"), [1, 13, 10]);
-        File.WriteAllText(Path.Combine(bundle, "Packages"), "Package: libavcodec61\nFilename: ./libavcodec61_7.1.1-1+rpt1_arm64.deb\n");
+        var json = Releases(
+            Release("image-v1.0.0", "2026-01-01T00:00:00Z", assets: ["videoloop-1.0.0.img.xz", "videoloop-1.0.0.img.xz.sha256"]),
+            Release("image-v1.1.0", "2026-03-01T00:00:00Z", assets: ["videoloop-1.1.0.img.xz", "videoloop-1.1.0.img.xz.sha256"]));
 
-        BootPartition.Prepare(root, new ImagerSettings(), new CardAnswers("pi", null, [], null), new Payload([], appSettings, bundle));
+        var choice = ReleaseImage.SelectNewest(json);
 
-        var debs = Path.Combine(root, "videoloop", "debs");
+        Assert.NotNull(choice);
+        Assert.Equal("image-v1.1.0", choice.Tag);
+        Assert.Equal("Video Loop image-v1.1.0", choice.Title);
+        Assert.Equal("videoloop-1.1.0.img.xz", choice.Image.Name);
+        Assert.Equal(1234, choice.Image.Size);
+        Assert.Equal("https://github.com/o/r/releases/download/image-v1.1.0/videoloop-1.1.0.img.xz", choice.Image.DownloadUrl);
+        Assert.Equal("videoloop-1.1.0.img.xz.sha256", choice.Checksum.Name);
+    }
+
+    [Fact]
+    public void DraftsPrereleasesAndUnpublishedReleasesAreSkipped()
+    {
+        var json = Releases(
+            Release("image-v2.0.0", "2026-05-01T00:00:00Z", draft: true, assets: ["videoloop-2.0.0.img.xz", "videoloop-2.0.0.img.xz.sha256"]),
+            Release("image-v2.0.0-test", "2026-04-01T00:00:00Z", prerelease: true, assets: ["videoloop-2.0.0-test.img.xz", "videoloop-2.0.0-test.img.xz.sha256"]),
+            Release("image-v3.0.0", "", assets: ["videoloop-3.0.0.img.xz", "videoloop-3.0.0.img.xz.sha256"]),
+            Release("image-v1.0.0", "2026-01-01T00:00:00Z", assets: ["videoloop-1.0.0.img.xz", "videoloop-1.0.0.img.xz.sha256"]));
+
+        Assert.Equal("image-v1.0.0", ReleaseImage.SelectNewest(json)?.Tag);
+    }
+
+    [Fact]
+    public void AReleaseWithoutAChecksumIsSkipped()
+    {
+        var json = Releases(
+            Release("image-v1.1.0", "2026-03-01T00:00:00Z", assets: ["videoloop-1.1.0.img.xz"]),
+            Release("image-v1.0.0", "2026-01-01T00:00:00Z", assets: ["videoloop-1.0.0.img.xz", "videoloop-1.0.0.img.xz.sha256"]));
+
+        Assert.Equal("image-v1.0.0", ReleaseImage.SelectNewest(json)?.Tag);
+    }
+
+    [Fact]
+    public void UnrelatedAssetsAreNotPicked()
+    {
+        var json = Releases(
+            Release("v1.0.0", "2026-03-01T00:00:00Z", assets:
+                ["videoloop-imager-win-x64.zip", "Source code.zip", "foo.img.xz", "foo.img.xz.sha256", "videoloop-imager-win-x64.zip.sha256"]));
+
+        Assert.Null(ReleaseImage.SelectNewest(json));
+    }
+
+    [Fact]
+    public void WithinAReleaseTheOrdinallyLastImageWithAChecksumIsTaken()
+    {
+        var json = Releases(
+            Release("image-v1.0.0", "2026-01-01T00:00:00Z", assets:
+                ["videoloop-b.img.xz", "videoloop-a.img.xz", "videoloop-a.img.xz.sha256", "videoloop-c.img.xz", "videoloop-b.img.xz.sha256"]));
+
+        Assert.Equal("videoloop-b.img.xz", ReleaseImage.SelectNewest(json)?.Image.Name);
+    }
+
+    [Fact]
+    public void NoReleasesOrNoMatchGivesNull()
+    {
+        Assert.Null(ReleaseImage.SelectNewest("[]"));
+        Assert.Null(ReleaseImage.SelectNewest(Releases(Release("v1", "2026-01-01T00:00:00Z", assets: ["notes.txt"]))));
+    }
+
+    [Theory]
+    [InlineData(Hash + "  videoloop-1.0.0.img.xz\n")]
+    [InlineData(Hash + " *videoloop-1.0.0.img.xz\n")]
+    [InlineData(Hash + "\n")]
+    [InlineData(Hash + "  videoloop-1.0.0.img.xz\r\n")]
+    public void Sha256FileFormsAreRead(string text)
+    {
+        Assert.Equal(Hash, ReleaseImage.ParseSha256File(text, "videoloop-1.0.0.img.xz"));
+    }
+
+    [Fact]
+    public void Sha256IsReturnedInLowercase()
+    {
+        Assert.Equal(Hash, ReleaseImage.ParseSha256File(Hash.ToUpperInvariant() + "  x.img.xz", "x.img.xz"));
+    }
+
+    [Fact]
+    public void Sha256FileWithSeveralLinesUsesTheLineNamingTheFile()
+    {
+        var other = new string('f', 64);
+        var text = $"{other}  videoloop-0.9.0.img.xz\r\n{Hash}  videoloop-1.0.0.img.xz\r\n";
+
+        Assert.Equal(Hash, ReleaseImage.ParseSha256File(text, "videoloop-1.0.0.img.xz"));
+        Assert.Throws<InvalidDataException>(() => ReleaseImage.ParseSha256File(text, "videoloop-2.0.0.img.xz"));
+    }
+
+    [Fact]
+    public void Sha256FileForAnotherFileOrWithAShortHashIsRefused()
+    {
+        Assert.Throws<InvalidDataException>(() => ReleaseImage.ParseSha256File(Hash + "  other.img.xz", "videoloop-1.0.0.img.xz"));
+
+        // 63 hex digits: one short of a SHA-256.
+        Assert.Throws<InvalidDataException>(() => ReleaseImage.ParseSha256File(Hash[..63] + "  x.img.xz", "x.img.xz"));
+    }
+
+    [Theory]
+    [InlineData("a/b?x=1")]
+    [InlineData("../x")]
+    [InlineData("a/..")]
+    [InlineData("noslash")]
+    public void ReleasesUrlRefusesAnythingButOwnerSlashName(string repository)
+    {
+        Assert.Throws<ArgumentException>(() => ReleaseImage.ReleasesUrl(repository));
+    }
+
+    [Fact]
+    public void ReleasesUrlPointsAtTheGitHubApi()
+    {
         Assert.Equal(
-            ["Packages", "libavcodec61_7.1.1-1+rpt1_arm64.deb"],
-            Directory.EnumerateFiles(debs).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToList());
-        Assert.Equal(new byte[] { 1, 13, 10 }, File.ReadAllBytes(Path.Combine(debs, "libavcodec61_7.1.1-1+rpt1_arm64.deb")));
+            "https://api.github.com/repos/NelsonLamprecht/raspberry_pi-fireplace/releases?per_page=30",
+            ReleaseImage.ReleasesUrl(ReleaseImage.DefaultRepository));
+    }
+
+    [Fact]
+    public void OldSettingsFilesWithRemovedKeysStillLoad()
+    {
+        var path = Path.Combine(Directory.CreateTempSubdirectory("settings-").FullName, "imager.json");
+        File.WriteAllText(path, """{ "BundlePackages": true, "PublishFolder": "x", "Volume": 30 }""");
+
+        var settings = ImagerSettings.Load(path);
+
+        Assert.Equal(30, settings.Volume);
+        Assert.Equal(ReleaseImage.DefaultRepository, settings.ImageRepository);
+        Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
     }
 }
 

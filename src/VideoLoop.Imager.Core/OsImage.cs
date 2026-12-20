@@ -1,21 +1,20 @@
-using System.Net.Http.Json;
+using System.Net;
+using System.Net.Http.Headers;
 using System.Security.Cryptography;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace VideoLoop.Imager;
 
 /// <summary>What we know about the OS image to write.</summary>
-/// <param name="Name">Display name, for example "Raspberry Pi OS Lite (64-bit)".</param>
+/// <param name="Name">Display name, for example the release title "Video Loop 1.2.0".</param>
 /// <param name="CompressedPath">The .img.xz on disk (or a plain .img).</param>
 /// <param name="ExtractSize">Size of the uncompressed image in bytes, when known (0 = unknown).</param>
-/// <param name="ExtractSha256">SHA-256 of the uncompressed image, when known, checked while writing.</param>
+/// <param name="ExtractSha256">
+/// SHA-256 of the uncompressed image, checked while writing when known. Now always null: the release's .sha256
+/// covers the compressed file, which is checked before writing, and the card read-back check still runs.
+/// </param>
 /// <param name="ReleaseDate">Release date as published, for display.</param>
 /// <param name="InitFormat">How the image configures itself on first boot. "cloudinit-rpi" for Trixie.</param>
-/// <param name="DownloadUrl">
-/// Where the image was downloaded from, or null for a local file. Raspberry Pi publishes the image's package list
-/// next to it, so this is how the package list is found.
-/// </param>
+/// <param name="DownloadUrl">Where the image was downloaded from, or null for a local file.</param>
 public sealed record OsImageInfo(
     string Name,
     string CompressedPath,
@@ -26,70 +25,182 @@ public sealed record OsImageInfo(
     string? DownloadUrl = null);
 
 /// <summary>
-/// Finds and downloads Raspberry Pi OS Lite 64-bit. It reads the same catalogue that the official
-/// Raspberry Pi Imager uses, so it always gets the current release together with its checksums.
+/// Finds the image to write: by default the newest prebuilt Video Loop image (Raspberry Pi OS Trixie with mpv and
+/// the player already installed) attached to this repository's GitHub releases, downloaded once into the cache
+/// and checked against the .sha256 published next to it. A local file or any http(s) URL can be given instead.
 /// </summary>
 public static class OsImage
 {
-    /// <summary>The official Imager's OS catalogue (version 4 of its format).</summary>
-    private const string CatalogueUrl = "https://downloads.raspberrypi.com/os_list_imagingutility_v4.json";
-
-    /// <summary>Every Lite 64-bit download lives under this folder, so it picks the right catalogue entry.</summary>
-    private const string LiteArm64Marker = "/raspios_lite_arm64/";
-
     /// <summary>1 MiB, used for the download buffer and for progress display.</summary>
     private const int MiB = 1024 * 1024;
 
+    /// <summary>The images are built from Raspberry Pi OS Trixie, which sets itself up with cloud-init.</summary>
+    private const string CloudInitFormat = "cloudinit-rpi";
+
+    /// <summary>The GitHub REST API version these requests are written against (GitHub's dated versioning).</summary>
+    private const string GitHubApiVersion = "2022-11-28";
+
     public static async Task<OsImageInfo> GetAsync(ImagerSettings settings, CancellationToken cancel)
     {
-        if (!string.IsNullOrWhiteSpace(settings.ImagePath))
-        {
-            var local = Path.GetFullPath(settings.ImagePath);
-            if (!File.Exists(local))
-            {
-                throw new FileNotFoundException($"Image not found: {local}");
-            }
+        var configured = settings.ImagePath.Trim();
+        using var http = new HttpClient { Timeout = TimeSpan.FromHours(2) };
 
-            // A local file comes with no catalogue entry, so there is no checksum to compare with and we
-            // assume it is a current (Trixie, cloud-init) image. The card is still read back and compared
-            // with what was written.
-            return new OsImageInfo(Path.GetFileName(local), local, 0, null, "local file", "cloudinit-rpi");
+        // GitHub's API refuses requests without a User-Agent.
+        http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("videoloop-imager", null));
+
+        if (IsHttpUrl(configured))
+        {
+            return await FromUrlAsync(http, configured, settings.CacheFolder, cancel);
         }
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromHours(2) };
-        Report.Message("Looking up the latest Raspberry Pi OS Lite (64-bit)...");
-        var catalogue = await http.GetFromJsonAsync<Catalogue>(CatalogueUrl, cancel)
-            ?? throw new InvalidOperationException("The Raspberry Pi OS catalogue was empty.");
+        if (configured.Length > 0)
+        {
+            return await FromLocalFileAsync(configured, cancel);
+        }
 
-        var entry = Flatten(catalogue.OsList).FirstOrDefault(e => e.Url?.Contains(LiteArm64Marker) == true)
-            ?? throw new InvalidOperationException("Raspberry Pi OS Lite (64-bit) is missing from the catalogue.");
+        return await FromReleasesAsync(http, settings, cancel);
+    }
+
+    /// <summary>True for an absolute http:// or https:// address.</summary>
+    public static bool IsHttpUrl(string text)
+    {
+        return Uri.TryCreate(text, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+    }
+
+    /// <summary>
+    /// A file on this PC. It is assumed to be a current (Trixie, cloud-init) image. When "&lt;file&gt;.sha256" sits
+    /// next to it the file is checked against it; either way the card is read back and compared with what was written.
+    /// </summary>
+    private static async Task<OsImageInfo> FromLocalFileAsync(string configured, CancellationToken cancel)
+    {
+        var local = Path.GetFullPath(configured);
+        if (!File.Exists(local))
+        {
+            throw new FileNotFoundException($"Image not found: {local}");
+        }
+
+        var checksumFile = local + ".sha256";
+        if (File.Exists(checksumFile))
+        {
+            var expected = ReleaseImage.ParseSha256File(await File.ReadAllTextAsync(checksumFile, cancel), Path.GetFileName(local));
+            await VerifyAsync(local, expected, deleteOnMismatch: false, cancel);
+            Report.Message($"Checked {Path.GetFileName(local)} against {Path.GetFileName(checksumFile)}.");
+        }
+        else
+        {
+            Report.Warning($"No {Path.GetFileName(checksumFile)} next to the image, so it cannot be checked before writing.");
+        }
+
+        return new OsImageInfo(Path.GetFileName(local), local, 0, null, "local file", CloudInitFormat);
+    }
+
+    /// <summary>
+    /// Any http(s) address. Downloaded into the cache under the name at the end of the URL, then checked against
+    /// "&lt;url&gt;.sha256" when the server has one.
+    /// </summary>
+    private static async Task<OsImageInfo> FromUrlAsync(HttpClient http, string url, string cacheFolder, CancellationToken cancel)
+    {
+        var fileName = Path.GetFileName(new Uri(url).LocalPath);
+        if (fileName.Length == 0)
+        {
+            throw new ArgumentException($"The image URL does not end in a file name: {url}");
+        }
+
+        Directory.CreateDirectory(cacheFolder);
+        var path = Path.Combine(cacheFolder, fileName);
+        await DownloadAsync(http, url, path, 0, cancel);
+
+        using (var response = await http.GetAsync(url + ".sha256", cancel))
+        {
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                Report.Warning($"There is no {fileName}.sha256 on the server, so the download cannot be checked.");
+            }
+            else
+            {
+                response.EnsureSuccessStatusCode();
+                var expected = ReleaseImage.ParseSha256File(await response.Content.ReadAsStringAsync(cancel), fileName);
+                await VerifyAsync(path, expected, deleteOnMismatch: true, cancel);
+                Report.Message($"Checked {fileName} against {fileName}.sha256.");
+            }
+        }
+
+        return new OsImageInfo(fileName, path, 0, null, "downloaded", CloudInitFormat, url);
+    }
+
+    /// <summary>
+    /// The newest videoloop-*.img.xz published in the repository's GitHub releases. Kept in the cache, so a
+    /// second card (or a second run) does not download it again as long as it still matches the .sha256.
+    /// </summary>
+    private static async Task<OsImageInfo> FromReleasesAsync(HttpClient http, ImagerSettings settings, CancellationToken cancel)
+    {
+        var repository = settings.ImageRepository.Trim();
+        Report.Message($"Looking up the newest Video Loop image in {repository}...");
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, ReleaseImage.ReleasesUrl(repository));
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        request.Headers.Add("X-GitHub-Api-Version", GitHubApiVersion);
+        string json;
+        using (var response = await http.SendAsync(request, cancel))
+        {
+            response.EnsureSuccessStatusCode();
+            json = await response.Content.ReadAsStringAsync(cancel);
+        }
+
+        var choice = ReleaseImage.SelectNewest(json)
+            ?? throw new InvalidOperationException(
+                $"No published release in {repository} has a videoloop-*.img.xz with a .sha256. Run the 'image' workflow (push a tag image-vX.Y.Z) or pass --os-image.");
+
+        // The asset name becomes a file name in the cache, so it must not be able to point anywhere else.
+        var fileName = choice.Image.Name;
+        if (Path.GetFileName(fileName) != fileName)
+        {
+            throw new InvalidDataException($"The release asset name '{fileName}' is not a plain file name.");
+        }
+
+        var expected = ReleaseImage.ParseSha256File(await http.GetStringAsync(choice.Checksum.DownloadUrl, cancel), fileName);
 
         Directory.CreateDirectory(settings.CacheFolder);
-        var fileName = Path.GetFileName(new Uri(entry.Url!).LocalPath);
         var path = Path.Combine(settings.CacheFolder, fileName);
-
-        if (File.Exists(path) && await IsCompleteAsync(path, entry, cancel))
+        if (File.Exists(path) && new FileInfo(path).Length == choice.Image.Size && await Sha256OfFileAsync(path, cancel) == expected)
         {
             Report.Message($"Using the cached {fileName}.");
         }
         else
         {
-            await DownloadAsync(http, entry.Url!, path, entry.ImageDownloadSize, cancel);
-            if (!await IsCompleteAsync(path, entry, cancel))
+            await DownloadAsync(http, choice.Image.DownloadUrl, path, choice.Image.Size, cancel);
+            if (new FileInfo(path).Length != choice.Image.Size)
             {
                 File.Delete(path);
                 throw new InvalidDataException("The download is damaged or incomplete. Run again to retry.");
             }
+
+            await VerifyAsync(path, expected, deleteOnMismatch: true, cancel);
         }
 
-        return new OsImageInfo(
-            entry.Name ?? fileName,
-            path,
-            entry.ExtractSize,
-            entry.ExtractSha256,
-            entry.ReleaseDate ?? "",
-            entry.InitFormat ?? "",
-            entry.Url);
+        var name = string.IsNullOrWhiteSpace(choice.Title) ? choice.Tag : choice.Title;
+        return new OsImageInfo(name, path, 0, null, choice.PublishedAt.ToString("yyyy-MM-dd"), CloudInitFormat, choice.Image.DownloadUrl);
+    }
+
+    /// <summary>
+    /// Throws when the file's SHA-256 is not <paramref name="expected"/>. A damaged download is deleted so the
+    /// next run fetches it again; a local file the user pointed at is never deleted.
+    /// </summary>
+    private static async Task VerifyAsync(string path, string expected, bool deleteOnMismatch, CancellationToken cancel)
+    {
+        Report.Message($"Checking the SHA-256 of {Path.GetFileName(path)}...");
+        if (await Sha256OfFileAsync(path, cancel) == expected)
+        {
+            return;
+        }
+
+        if (deleteOnMismatch)
+        {
+            File.Delete(path);
+            throw new InvalidDataException("The download is damaged or incomplete. Run again to retry.");
+        }
+
+        throw new InvalidDataException($"{path} does not match its .sha256 file. It is damaged, or the .sha256 is for another image.");
     }
 
     /// <summary>Opens the image for reading, decompressing on the fly when it is an .xz.</summary>
@@ -130,73 +241,9 @@ public static class OsImage
         File.Move(partial, path, overwrite: true);
     }
 
-    /// <summary>
-    /// True when the file on disk is the whole download the catalogue describes. The current catalogue lists the
-    /// download's size but not its checksum, so the size is the check; a checksum is used too when one is given.
-    /// Either way the unpacked image is compared with the published extract_sha256 when it is written to the card.
-    /// </summary>
-    private static async Task<bool> IsCompleteAsync(string path, CatalogueEntry entry, CancellationToken cancel)
-    {
-        if (entry.ImageDownloadSize > 0 && new FileInfo(path).Length != entry.ImageDownloadSize)
-        {
-            return false;
-        }
-
-        return entry.ImageDownloadSha256 is null || await Sha256OfFileAsync(path, cancel) == entry.ImageDownloadSha256;
-    }
-
     internal static async Task<string> Sha256OfFileAsync(string path, CancellationToken cancel)
     {
         await using var stream = File.OpenRead(path);
         return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, cancel));
-    }
-
-    /// <summary>The catalogue nests entries in folders ("subitems"); this walks all of them.</summary>
-    private static IEnumerable<CatalogueEntry> Flatten(IEnumerable<CatalogueEntry>? entries)
-    {
-        foreach (var entry in entries ?? [])
-        {
-            yield return entry;
-            foreach (var child in Flatten(entry.Subitems))
-            {
-                yield return child;
-            }
-        }
-    }
-
-    private sealed class Catalogue
-    {
-        [JsonPropertyName("os_list")]
-        public List<CatalogueEntry>? OsList { get; set; }
-    }
-
-    private sealed class CatalogueEntry
-    {
-        [JsonPropertyName("name")]
-        public string? Name { get; set; }
-
-        [JsonPropertyName("url")]
-        public string? Url { get; set; }
-
-        [JsonPropertyName("extract_size")]
-        public long ExtractSize { get; set; }
-
-        [JsonPropertyName("extract_sha256")]
-        public string? ExtractSha256 { get; set; }
-
-        [JsonPropertyName("image_download_size")]
-        public long ImageDownloadSize { get; set; }
-
-        [JsonPropertyName("image_download_sha256")]
-        public string? ImageDownloadSha256 { get; set; }
-
-        [JsonPropertyName("release_date")]
-        public string? ReleaseDate { get; set; }
-
-        [JsonPropertyName("init_format")]
-        public string? InitFormat { get; set; }
-
-        [JsonPropertyName("subitems")]
-        public List<CatalogueEntry>? Subitems { get; set; }
     }
 }

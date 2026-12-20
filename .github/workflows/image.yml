@@ -1,0 +1,83 @@
+# Builds the Video Loop SD card image (Raspberry Pi OS Lite arm64 with mpv, alsa-utils and VideoLoopHost
+# preinstalled) on a native arm64 runner, so the chroot needs no emulation.
+#   - Push a tag "image-v<version>" (for example image-v1.2.0) to publish a GitHub release with the image.
+#     A version containing "-" (for example image-v1.2.0-rc1) becomes a prerelease.
+#   - Run it by hand (Actions > image > Run workflow) to get the image as a short-lived build artifact.
+name: image
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'image-v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Install image tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends jq xz-utils e2fsprogs fdisk curl
+
+      # Same command as deploy/publish.sh; the project file makes -r linux-arm64 a self-contained single file.
+      - name: Publish the host program
+        run: dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o artifacts/pi
+
+      - name: Work out the version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            VERSION="${GITHUB_REF_NAME#image-v}"
+          else
+            VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "Image version: $VERSION"
+
+      - name: Build the image
+        run: |
+          sudo deploy/build-image.sh --host artifacts/pi --out out --version "$VERSION"
+          sudo chown -R "$USER" out
+
+      # Manual runs: keep the image as a build artifact only.
+      - name: Upload the image (manual run)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v4
+        with:
+          name: videoloop-image-${{ env.VERSION }}
+          path: |
+            out/videoloop-*.img.xz
+            out/videoloop-*.img.xz.sha256
+          # Already xz-compressed; compressing again only costs time.
+          compression-level: 0
+          # Test builds only; tagged builds live on the release.
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Publish the release (tag)
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=()
+          if [[ "$VERSION" == *-* ]]; then
+            prerelease=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" out/videoloop-*.img.xz out/videoloop-*.img.xz.sha256 \
+            --title "Video Loop image $VERSION" \
+            --notes "Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled. Write it to the SD card and add your video and settings with the Video Loop prep tool; the first boot then installs nothing and needs no network. Check the download against the .sha256 file. Base image details are in /opt/videoloop/IMAGE-VERSION on the card." \
+            "${prerelease[@]}"

@@ -4,10 +4,13 @@ using VideoLoop.Imager;
 //
 //   videoloop-imager                         write cards, asking which disk and which hostname for each
 //   videoloop-imager --video clip.mp4        loop this video (overrides VideoPath in the settings)
+//   videoloop-imager --os-image <path|url>   write this .img/.img.xz (a local file or an http(s) URL) instead
+//                                            of the newest Video Loop image from the GitHub releases
 //   videoloop-imager --list                  only show the disks and whether each may be written
 //   videoloop-imager --config other.json     use a different settings file (default: imager.json)
 //
-// Before the first run: build the Pi program with deploy/publish.ps1 (or publish.sh), copy
+// The image (Raspberry Pi OS with mpv and the player preinstalled) is downloaded from this repository's GitHub
+// releases and cached; only the per-card files are added to each card. Before the first run: copy
 // imager.example.json to imager.json and fill in your Wi-Fi name, country and time zone.
 
 using var cancel = new CancellationTokenSource();
@@ -43,6 +46,13 @@ static async Task<int> RunAsync(string[] args, CancellationToken cancel)
     if (video is not null)
     {
         settings.VideoPath = Path.GetFullPath(video);
+    }
+
+    var osImage = ArgValue(args, "--os-image");
+    if (osImage is not null)
+    {
+        // A URL is used as given; a file path is made absolute against the folder the imager was started in.
+        settings.ImagePath = OsImage.IsHttpUrl(osImage) ? osImage : Path.GetFullPath(osImage);
     }
 
     var platform = DiskPlatform.Current;
