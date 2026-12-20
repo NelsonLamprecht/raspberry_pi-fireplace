@@ -120,7 +120,7 @@ To replace the clip later: copy the new file to `/opt/videoloop/video.mkv` and r
 
 ## 5. Settings
 
-Settings are in `/opt/videoloop/appsettings.json`, in the `Player` section. After editing, run `sudo systemctl restart videoloop`.
+Settings are in `/opt/videoloop/appsettings.json`, in the `Player` section (and `Fan` for an Argon ONE case fan). After editing, run `sudo systemctl restart videoloop`.
 
 | What | How |
 | --- | --- |
@@ -129,6 +129,7 @@ Settings are in `/opt/videoloop/appsettings.json`, in the `Player` section. Afte
 | Another clip | `VideoPath`. |
 | Restart behaviour | `HealthCheckSeconds`, `MaxMissedChecks`, `RestartDelaySeconds`, `MaxRestartDelaySeconds` and the others are explained in `src/VideoLoop.Host/PlayerOptions.cs`. |
 | Event log | `EventsLogPath` (default `/boot/firmware/videoloop/events.log`; empty switches it off) and `EventsLogMaxBytes` (default 262144, 256 KB). See [The event log](#the-event-log-player-restarts-after-a-power-cut). |
+| Argon ONE case fan | `Fan` section: `"Mode": "ArgonI2c"` and `OnTemperatureC` (default 60). Needs the I2C bus on (`sudo raspi-config nonint do_i2c 0`). See [Fan control](IMAGER.md#fan-control). |
 | Stop it, to get a console | `sudo systemctl stop videoloop` over SSH. |
 | Turn it off for good | `sudo systemctl disable --now videoloop` |
 

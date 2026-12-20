@@ -32,9 +32,9 @@ Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json
 | `--os-image <path\|url>` | Write this `.img` or `.img.xz` (a local file or an `https://` URL) instead of a release image (overrides `ImagePath`). It must have `<image>.sha256` next to it |
 | `--allow-unverified` | Write an `--os-image` that has no `.sha256` anyway. Only on the command line, never from `imager.json`; each card's `provenance.json` records it (`checks.unverifiedImageAllowed`, `checks.imageSha256Checked`) |
 | `--image-tag image-v1.2.0` | Write the image from exactly this release instead of the newest (overrides `ImageTag`; see [Pinning a release](#pinning-a-release)) |
-| `--fan` / `--no-fan` | Switch automatic fan control on or off (overrides `FanControl`) |
-| `--fan-pin 14` | BCM GPIO pin of the fan, 2 to 27 (overrides `FanGpioPin`) |
-| `--fan-temp 60` | Temperature in °C the fan switches on at, 40 to 85 (overrides `FanOnTemperatureC`) |
+| `--fan gpio\|argon\|off` | How the fan is switched (overrides `FanMode`): `gpio` for a fan on a GPIO pin such as the official Pi 4 case fan, `argon` for an Argon ONE case, `off` for none. See [Fan control](#fan-control) |
+| `--fan-pin 14` | BCM GPIO pin of a `gpio` fan, 2 to 27 (overrides `FanGpioPin`) |
+| `--fan-temp 60` | Temperature in °C the fan comes on at, 40 to 85 (overrides `FanOnTemperatureC`) |
 | `--config other.json` | Use this settings file. When given, it must exist: the imager stops rather than carry on with the defaults |
 | `--list` | Show the disks and why any are refused |
 | `--help` | Show the options |
@@ -47,13 +47,25 @@ Anything else on the command line is an error, and a key in `imager.json` that i
 2. **Writes the card** and reads it back to check every byte (this can be switched off to save time). On the way, the boot partition is made bigger when the video would not fit on the stock one (about 512 MB). With the manifest, a card that is too small is refused before anything is written, and the decompressed image is checked against the published uncompressed SHA-256 (images released before manifests existed skip both checks, with a warning).
 3. **Sets up the first boot** on the card's boot partition. Only this card's own files are added; the player, mpv and the first-boot script are already in the image.
    - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes). `user-data` runs the image's own `/opt/videoloop/firstboot.sh`, never a script from your PC.
-   - `videoloop/`: the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, `asound.conf` for that HDMI port, and `provenance.json`, the record of how this card was written. `firstboot.sh` installs nothing: it copies these into place, switches the player on, deletes `video.mkv` from the boot partition, then switches on the [read-only overlay](#read-only-overlay) and restarts the Pi once. On a card written with a stock Raspberry Pi OS image, or with a Video Loop image older than the baked-in first-boot script, it stops with a clear message.
-   - `config.txt` and `cmdline.txt`: quiet boot and Bluetooth off, if chosen, and fan control (on by default): a `dtoverlay=gpio-fan,gpiopin=14,temp=60000` line in a `# videoloop: fan control` block at the end of `config.txt`. Preparing a card again replaces the block (and any other `dtoverlay=gpio-fan` line) rather than adding a second one.
+   - `videoloop/`: the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume, sound and fan choice, `asound.conf` for that HDMI port, and `provenance.json`, the record of how this card was written. `firstboot.sh` installs nothing: it copies these into place, switches the player on, deletes `video.mkv` from the boot partition, then switches on the [read-only overlay](#read-only-overlay) and restarts the Pi once. On a card written with a stock Raspberry Pi OS image, or with a Video Loop image older than the baked-in first-boot script, it stops with a clear message.
+   - `config.txt` and `cmdline.txt`: quiet boot and Bluetooth off, if chosen, and [fan control](#fan-control) in a `# videoloop: fan control` block at the end of `config.txt`. Preparing a card again replaces the block (and any other `dtoverlay=gpio-fan` line) rather than adding a second one.
    - `videoloop/no-overlay.txt`, only when `ReadOnlyOverlay` is false: tells `firstboot.sh` to leave the root file system writable.
 
 4. **Keeps a record** of the card on your PC as `out/cards/<UTC time>-<hostname>.json` in the repository (`out/` is ignored by git), the same JSON as the card's `provenance.json`. Run with `sudo` on macOS or Linux, these files belong to root.
 
 On the Pi, the first boot's log is in `/var/log/videoloop-firstboot.log`, and a copy is left on the boot partition as `videoloop/firstboot-log.txt`, so it can be read on a PC. It starts with the image's manifest (commit and base image) and the card's `provenance.json`.
+
+## Fan control
+
+Pick the mode that matches the case:
+
+| Case | `FanMode` / `--fan` | What the card gets |
+| --- | --- | --- |
+| Official Raspberry Pi 4 case fan, or any fan switched by a GPIO pin | `Gpio` / `gpio` (default) | `dtoverlay=gpio-fan,gpiopin=14,temp=60000` in `config.txt`: the firmware switches the pin on at `FanOnTemperatureC` and off 10 °C below it. Harmless on a Pi without a fan |
+| Argon ONE (the fan board on header pins 1 to 10 is an I2C fan controller at address 0x1a; a GPIO overlay does nothing there) | `ArgonI2c` / `argon` | `dtparam=i2c_arm=on` in `config.txt`, and the player sets the fan's speed itself over `/dev/i2c-1`: 50 % from `FanOnTemperatureC`, 75 % from 5 °C above it, 100 % from 10 °C above it, each step left again only 5 °C below where it starts. Nothing extra is installed |
+| No fan control | `Off` / `off` | Nothing |
+
+The mode and temperature also go into the card's `appsettings.json` (`Fan` section), which is where the player reads them, and into `provenance.json` like every other setting. In Argon mode the player logs the fan's speed changes (`journalctl -u videoloop`). If it cannot reach the fan (no `/dev/i2c-1`, or nothing answers at 0x1a) it logs why once and leaves the fan alone; the video is not affected. If the temperature cannot be read it runs the fan at full speed. Argon mode needs an image with this player version (the image loads `i2c-dev` at boot and the service runs in the `i2c` group).
 
 ## Pinning a release
 
@@ -251,9 +263,9 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | `Audio` / `Volume` | true / 60 | Sound over HDMI, 0 to 100 |
 | `QuietBoot` | true | No rainbow, logos or boot text |
 | `DisableBluetooth` | true | Bluetooth off |
-| `FanControl` | true | The firmware switches a fan on above `FanOnTemperatureC` and off 10 °C below it (`gpio-fan` overlay). Harmless on a Pi without a fan; `--no-fan` or false leaves `config.txt` without it |
-| `FanGpioPin` | 14 | BCM GPIO pin that switches the fan, 2 to 27. The official Raspberry Pi 4 case fan uses GPIO 14 |
-| `FanOnTemperatureC` | 60 | Temperature in °C the fan switches on at, 40 to 85 |
+| `FanMode` | `Gpio` | `Gpio`, `ArgonI2c` or `Off` (`--fan gpio\|argon\|off`). See [Fan control](#fan-control) |
+| `FanGpioPin` | 14 | BCM GPIO pin that switches a `Gpio` fan, 2 to 27. The official Raspberry Pi 4 case fan uses GPIO 14 |
+| `FanOnTemperatureC` | 60 | Temperature in °C the fan comes on at, 40 to 85 (both fan modes) |
 | `AutoUpdates` | false | Installs unattended-upgrades (needs network). Only allowed with `ReadOnlyOverlay` false: with the overlay on, every update would be written to RAM and lost at the next restart, so the imager refuses the combination before touching a card |
 | `ReadOnlyOverlay` | true | After a successful first boot, mount the root file system read-only with writes in RAM (see [Read-only overlay](#read-only-overlay)) |
 | `MaxDiskSizeGb` | 64 | Biggest disk ever offered |

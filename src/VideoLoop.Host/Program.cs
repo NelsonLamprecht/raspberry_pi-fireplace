@@ -22,4 +22,9 @@ builder.Services.AddSingleton<EventLog>();
 builder.Services.AddHostedService<StartupReport>();
 builder.Services.AddHostedService<MpvSupervisor>();
 
+// Argon ONE case fan speed over I2C (Fan section; only in ArgonI2c mode). Not validated at start on purpose: a bad
+// fan setting is logged by FanService and must never stop the video.
+builder.Services.Configure<FanOptions>(builder.Configuration.GetSection(FanOptions.SectionName));
+builder.Services.AddHostedService<FanService>();
+
 await builder.Build().RunAsync();

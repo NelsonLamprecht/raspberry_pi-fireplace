@@ -1,7 +1,7 @@
 # Runs the .NET video loop host from boot. The host starts mpv full screen on the HDMI output, looping
 # /opt/videoloop/video.mkv with sound, watches it, and restarts it if it dies or freezes.
 # mpv draws straight to the screen through DRM/KMS, so no desktop is needed.
-# All player settings (volume, HDMI port, restart timing) live in /opt/videoloop/appsettings.json.
+# All player settings (volume, HDMI port, restart timing, fan) live in /opt/videoloop/appsettings.json.
 [Unit]
 Description=Video loop (.NET host driving mpv)
 After=systemd-user-sessions.service sound.target
@@ -13,7 +13,8 @@ After=getty@tty1.service
 Type=notify
 User=videoloop
 Group=videoloop
-SupplementaryGroups=video render audio input tty
+# i2c: /dev/i2c-1, for an Argon ONE case fan (Fan:Mode ArgonI2c). Pi OS's udev rules give i2c-dev to group i2c.
+SupplementaryGroups=video render audio input tty i2c
 
 # Creates /run/videoloop, owned by the videoloop user, for mpv's control socket (/run/videoloop/mpv.sock).
 RuntimeDirectory=videoloop
@@ -56,7 +57,7 @@ PrivateTmp=yes
 ProtectHome=yes
 # /proc/sys and kernel tunables under /sys are read-only.
 ProtectKernelTunables=yes
-# No loading kernel modules (the sound and video drivers are loaded at boot, before the player starts).
+# No loading kernel modules (the sound and video drivers, and i2c-dev, are loaded at boot, before the player starts).
 ProtectKernelModules=yes
 # The cgroup tree (/sys/fs/cgroup) is read-only.
 ProtectControlGroups=yes

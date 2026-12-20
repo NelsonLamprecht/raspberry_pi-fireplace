@@ -76,9 +76,9 @@ static async Task<int> RunAsync(string[] args, CancellationToken cancel)
         settings.ImageTag = options.ImageTag;
     }
 
-    if (options.FanControl is not null)
+    if (options.FanMode is not null)
     {
-        settings.FanControl = options.FanControl.Value;
+        settings.FanMode = options.FanMode.Value;
     }
 
     if (options.FanGpioPin is not null)

@@ -138,15 +138,19 @@ public sealed class ImagerSettings
     public bool DisableBluetooth { get; set; } = true;
 
     /// <summary>
-    /// Let the Pi's firmware switch a fan on and off by temperature (the gpio-fan overlay in config.txt). Harmless on
-    /// a Pi without a fan, so on by default.
+    /// How the fan is switched by temperature. <see cref="FanMode.Gpio"/> (the default) lets the Pi's firmware switch
+    /// a fan on a GPIO pin (the gpio-fan overlay in config.txt), which is harmless on a Pi without a fan;
+    /// <see cref="FanMode.ArgonI2c"/> has the player set the speed of an Argon ONE case fan over I2C.
     /// </summary>
-    public bool FanControl { get; set; } = true;
+    public FanMode FanMode { get; set; } = FanMode.Gpio;
 
     /// <summary>The BCM GPIO pin that switches the fan. 14 is the pin the official Raspberry Pi 4 case fan uses.</summary>
     public int FanGpioPin { get; set; } = 14;
 
-    /// <summary>The fan switches on at this temperature in °C and off again 10 °C lower (the overlay's default hysteresis).</summary>
+    /// <summary>
+    /// The fan switches on at this temperature in °C. GPIO: off again 10 °C lower (the overlay's hysteresis). Argon:
+    /// 50 % here, more above it, off again 5 °C lower (see the host's FanCurve).
+    /// </summary>
     public int FanOnTemperatureC { get; set; } = 60;
 
     /// <summary>BCM GPIO 2 to 27: the GPIO pins on the 40-pin header (0 and 1 are reserved for the HAT EEPROM).</summary>
@@ -184,15 +188,21 @@ public sealed class ImagerSettings
                 "writable and let updates stay.");
         }
 
-        // The pin and temperature only matter when the fan overlay is written.
-        if (FanControl && (FanGpioPin < MinFanGpioPin || FanGpioPin > MaxFanGpioPin))
+        // The JSON reader also takes numbers for the mode, so 7 would get past it.
+        if (!Enum.IsDefined(FanMode))
+        {
+            throw new InvalidOperationException($"FanMode is {FanMode}, but it must be Gpio, ArgonI2c or Off.");
+        }
+
+        // The pin only matters when the gpio-fan overlay is written, the temperature whenever a fan is switched.
+        if (FanMode == FanMode.Gpio && (FanGpioPin < MinFanGpioPin || FanGpioPin > MaxFanGpioPin))
         {
             throw new InvalidOperationException(
                 $"FanGpioPin is {FanGpioPin}, but it must be a BCM GPIO pin from {MinFanGpioPin} to {MaxFanGpioPin}. " +
-                "The official Raspberry Pi 4 case fan uses 14. Set FanControl to false (or pass --no-fan) for no fan control.");
+                "The official Raspberry Pi 4 case fan uses 14. Set FanMode to Off (or pass --fan off) for no fan control.");
         }
 
-        if (FanControl && (FanOnTemperatureC < MinFanOnTemperatureC || FanOnTemperatureC > MaxFanOnTemperatureC))
+        if (FanMode != FanMode.Off && (FanOnTemperatureC < MinFanOnTemperatureC || FanOnTemperatureC > MaxFanOnTemperatureC))
         {
             throw new InvalidOperationException(
                 $"FanOnTemperatureC is {FanOnTemperatureC}, but it must be from {MinFanOnTemperatureC} to {MaxFanOnTemperatureC} °C " +
@@ -259,4 +269,18 @@ public sealed class ImagerSettings
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         File.WriteAllText(path, JsonSerializer.Serialize(this, JsonOptions));
     }
+}
+
+/// <summary>How the fan is switched (<see cref="ImagerSettings.FanMode"/>). Written as its name in JSON ("ArgonI2c").</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<FanMode>))]
+public enum FanMode
+{
+    /// <summary>The firmware's gpio-fan overlay switches a fan on a GPIO pin, like the official Pi 4 case fan.</summary>
+    Gpio,
+
+    /// <summary>The player sets the speed of an Argon ONE case fan, an I2C fan controller at address 0x1a.</summary>
+    ArgonI2c,
+
+    /// <summary>No fan control.</summary>
+    Off,
 }

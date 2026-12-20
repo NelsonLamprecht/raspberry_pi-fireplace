@@ -16,8 +16,11 @@ public sealed class ImagerArguments
           --allow-unverified     write an --os-image that has no .sha256 (recorded in each card's provenance.json)
           --image-tag <tag>      write the image from this exact GitHub release, for example image-v1.2.0
                                  (overrides ImageTag in the settings; default: the newest release)
-          --fan / --no-fan       switch automatic fan control on or off (overrides FanControl; default: on)
-          --fan-pin <gpio>       BCM GPIO pin of the fan, 2 to 27 (overrides FanGpioPin; default: 14, the
+          --fan <mode>           how the fan is switched (overrides FanMode; default: gpio):
+                                 gpio  = the firmware switches a fan on a GPIO pin (official Pi 4 case fan)
+                                 argon = the player sets an Argon ONE case fan's speed over I2C (address 0x1a)
+                                 off   = no fan control
+          --fan-pin <gpio>       BCM GPIO pin of a gpio fan, 2 to 27 (overrides FanGpioPin; default: 14, the
                                  official Pi 4 case fan)
           --fan-temp <celsius>   temperature the fan switches on at, 40 to 85 (overrides FanOnTemperatureC;
                                  default: 60)
@@ -41,8 +44,8 @@ public sealed class ImagerArguments
     /// <summary>--allow-unverified: write an --os-image without a .sha256 to check it against.</summary>
     public bool AllowUnverified { get; private set; }
 
-    /// <summary>--fan (true) or --no-fan (false), or null when neither was given.</summary>
-    public bool? FanControl { get; private set; }
+    /// <summary>The mode named with --fan, or null.</summary>
+    public FanMode? FanMode { get; private set; }
 
     /// <summary>The pin named with --fan-pin, or null.</summary>
     public int? FanGpioPin { get; private set; }
@@ -58,7 +61,7 @@ public sealed class ImagerArguments
 
     /// <summary>
     /// Reads the arguments. Throws <see cref="ArgumentException"/> for an unknown argument, an option given
-    /// twice, an option whose value is missing or not a whole number where one is needed, or --fan with --no-fan.
+    /// twice, an option whose value is missing or not a whole number where one is needed, or a --fan mode other than gpio, argon or off.
     /// The fan pin and temperature ranges are checked later, with the settings (<see cref="ImagerSettings.Check"/>).
     /// </summary>
     public static ImagerArguments Parse(IReadOnlyList<string> args)
@@ -107,13 +110,7 @@ public sealed class ImagerArguments
                     break;
 
                 case "--fan":
-                case "--no-fan":
-                    if (result.FanControl is not null)
-                    {
-                        throw new ArgumentException("--fan and --no-fan cannot both be given.");
-                    }
-
-                    result.FanControl = name == "--fan";
+                    result.FanMode = FanModeValue(args, ref i, name);
                     break;
 
                 case "--fan-pin":
@@ -157,5 +154,18 @@ public sealed class ImagerArguments
         }
 
         return number;
+    }
+
+    /// <summary>The value after --fan: gpio, argon or off, in any case.</summary>
+    private static FanMode FanModeValue(IReadOnlyList<string> args, ref int i, string name)
+    {
+        var text = Value(args, ref i, name);
+        return text.ToLowerInvariant() switch
+        {
+            "gpio" => Imager.FanMode.Gpio,
+            "argon" => Imager.FanMode.ArgonI2c,
+            "off" => Imager.FanMode.Off,
+            _ => throw new ArgumentException($"{name} needs gpio, argon or off, not '{text}'."),
+        };
     }
 }

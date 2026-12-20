@@ -26,7 +26,7 @@ Quick start, from the repository root on your PC (needs the .NET 11 SDK; Prep al
    sudo dotnet run --project src/VideoLoop.Imager -- --video out/loop.mkv
    ```
 
-   Add `--config <file>` for another settings file, `--image-tag image-vX.Y.Z` to pin a release, `--no-fan` to leave out automatic fan control (on by default: GPIO 14, the official Pi 4 case fan's pin, at 60 °C; `--fan-pin` / `--fan-temp` change it), or `--list` to see which disks it offers.
+   Add `--config <file>` for another settings file, `--image-tag image-vX.Y.Z` to pin a release, `--fan argon` for an Argon ONE case (its fan is set over I2C) or `--fan off` for no fan control (default `gpio`: the firmware switches a fan on GPIO 14, the official Pi 4 case fan's pin, at 60 °C; `--fan-pin` / `--fan-temp` change it), or `--list` to see which disks it offers.
 
 3. **Put the card in the Pi and power it on.** The first boot needs no network: it sets up the card, restarts once, and the loop starts. From then on the root file system runs read-only (writes go to RAM), so pulling the power cannot corrupt it. The small FAT boot partition stays writable and keeps, readable on any PC: `videoloop/provenance.json` (how the card was written), `videoloop/firstboot-log.txt` (what the first boot did), `videoloop/boot2-status.txt` (whether the read-only overlay came up) and `videoloop/events.log` (player starts and restarts, kept across power cuts). Because the player appends to `events.log` at every start or restart, a power cut in the instant of such a write can, rarely, damage the boot partition.
 
