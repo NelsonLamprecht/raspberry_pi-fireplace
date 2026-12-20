@@ -16,7 +16,7 @@ ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./in
 
 Step by step, with settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md)**.
 
-Or skip the manual install: the **imager** writes Raspberry Pi OS straight to an SD card with the player, your video, Wi-Fi and SSH already set up, and mpv bundled so the first boot needs no network. It runs on the command line on Windows, macOS and Linux: **[docs/IMAGER.md](docs/IMAGER.md)**.
+Or skip the manual install: the **imager** writes a prebuilt Raspberry Pi OS image with the player and mpv preinstalled straight to an SD card, adds your video, Wi-Fi and SSH settings, and the first boot needs no network. The image is built by GitHub Actions and published as a release. It runs on the command line on Windows, macOS and Linux: **[docs/IMAGER.md](docs/IMAGER.md)**.
 
 ## Preparing a clip
 
@@ -42,9 +42,10 @@ Then choose `loop.mkv` as the **Video file** in the imager. More examples: [docs
 | `src/VideoLoop.Prep` | The C# tool that prepares a clip: seamless loop, 1080p H.264, sound |
 | `src/VideoLoop.Host` | The .NET service that runs on the Pi: starts mpv full screen on a loop, watches it, restarts it |
 | `src/VideoLoop.Imager` | The imager, on the command line (`videoloop-imager`: Windows, macOS, Linux) |
-| `src/VideoLoop.Imager.Core` | The imager's working parts: OS download, package bundling, disk writing, first-boot files |
+| `src/VideoLoop.Imager.Core` | The imager's working parts: image download, disk writing, first-boot files |
 | `tests/VideoLoop.Imager.Tests` | Tests for the imager parts that need no SD card |
-| `deploy/` | The systemd service, HDMI sound setting, installer and publish scripts for the Pi |
+| `deploy/` | The systemd service, HDMI sound setting, installer, first-boot and publish scripts for the Pi, and `build-image.sh`, which builds the SD card image |
+| `.github/workflows/image.yml` | Builds the SD card image and attaches it to a release when an `image-vX.Y.Z` tag is pushed |
 | `docs/VIDEO.md` | The setup guide |
 | `docs/IMAGER.md` | The imager guide |
 

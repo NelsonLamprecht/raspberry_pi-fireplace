@@ -12,20 +12,20 @@ public sealed class ImagerSettings
     // ---------------------------------------------------------------- OS image
 
     /// <summary>
-    /// A local .img or .img.xz to write instead of downloading. Leave empty to download the latest
-    /// Raspberry Pi OS Lite 64-bit (cached, and checked against the SHA-256 that Raspberry Pi publishes).
+    /// The image to write: a local .img/.img.xz path or an http(s) URL; empty = newest videoloop image from
+    /// <see cref="ImageRepository"/>'s GitHub releases (cached, and checked against the .sha256 published with it).
     /// </summary>
     public string ImagePath { get; set; } = "";
+
+    /// <summary>
+    /// The GitHub repository ("owner/name") whose releases hold the prebuilt Video Loop image (Raspberry Pi OS with
+    /// mpv and the player already installed). Used when <see cref="ImagePath"/> is empty.
+    /// </summary>
+    public string ImageRepository { get; set; } = ReleaseImage.DefaultRepository;
 
     /// <summary>Where downloaded images are kept, so a second card does not download again.</summary>
     public string CacheFolder { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoLoopImager");
-
-    /// <summary>
-    /// Put mpv and every package it needs on the card, so the first boot installs them with no network.
-    /// When false the Pi downloads them with apt on first boot, which needs Wi-Fi or Ethernet.
-    /// </summary>
-    public bool BundlePackages { get; set; } = true;
 
     /// <summary>Read the whole card back after writing and compare its SHA-256 with the image's.</summary>
     public bool VerifyAfterWrite { get; set; } = true;
@@ -33,12 +33,9 @@ public sealed class ImagerSettings
     // ---------------------------------------------------------------- what goes on the card
 
     /// <summary>
-    /// The folder made by deploy\publish.ps1. Only the built VideoLoopHost is taken from it; the scripts come from deploy/.
-    /// Relative paths are taken from the repository root, found by walking up from the current folder.
+    /// The video to loop. Any format mpv plays; it is installed on the Pi as /opt/videoloop/video.mkv.
+    /// A relative path is taken from the repository root, found by walking up from the current folder.
     /// </summary>
-    public string PublishFolder { get; set; } = "artifacts/pi";
-
-    /// <summary>The video to loop. Any format mpv plays; it is installed on the Pi as /opt/videoloop/video.mkv.</summary>
     public string VideoPath { get; set; } = "video.mkv";
 
     // ---------------------------------------------------------------- identity

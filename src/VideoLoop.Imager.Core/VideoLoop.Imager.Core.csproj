@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Everything the imager does, used by the command-line tool (VideoLoop.Imager): get Raspberry Pi OS,
-       bundle mpv for an offline first boot, write a card on Windows, macOS or Linux, and add the player,
-       the video and the cloud-init first-boot files. -->
+  <!-- Everything the imager does, used by the command-line tool (VideoLoop.Imager): get the prebuilt
+       Video Loop image from this repository's GitHub releases, write a card on Windows, macOS or Linux, and
+       add the per-card files: the video, the player settings and the cloud-init first-boot files. -->
   <PropertyGroup>
     <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
     <TargetFramework>$(VideoLoopTfm)</TargetFramework>
@@ -22,7 +22,7 @@
   <ItemGroup>
     <!-- Windows only (WMI): which disks are removable, their sizes, and which drive letters live on them. -->
     <PackageReference Include="System.Management" Version="$(ManagementVersion)" />
-    <!-- Reads the .img.xz that Raspberry Pi publishes and Debian's Packages.xz lists (.NET has no xz). -->
+    <!-- Reads the compressed .img.xz image while writing it (.NET has no xz). -->
     <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
 

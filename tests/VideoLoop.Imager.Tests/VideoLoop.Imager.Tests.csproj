@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Checks for the parts of the imager that can be tested without an SD card: password and Wi-Fi key
-       hashing (against published test vectors), Debian version ordering, dependency resolution, the
+       hashing (against published test vectors), picking the release image and reading its checksum, the
        generated cloud-init files and what gets written to the boot partition. Run: dotnet test -->
   <PropertyGroup>
     <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>

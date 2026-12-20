@@ -1,9 +1,8 @@
 {
   "//": "Copy this file to imager.json (next to the program or in the folder you run it from) and edit it. Never put passwords here: the imager asks for them each run.",
   "ImagePath": "",
-  "BundlePackages": true,
+  "ImageRepository": "NelsonLamprecht/raspberry_pi-fireplace",
   "VerifyAfterWrite": true,
-  "PublishFolder": "artifacts/pi",
   "VideoPath": "video.mkv",
   "HostnamePattern": "videoloop-{rand}",
   "UserName": "pi",

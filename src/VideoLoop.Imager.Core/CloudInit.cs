@@ -75,8 +75,9 @@ public static class CloudInit
             y.AppendLine("  - unattended-upgrades");
         }
 
-        // runcmd runs once, as root, at the end of the first boot. The script installs the bundled packages,
-        // the host, the video and the service, then the video starts and starts again at every boot.
+        // runcmd runs once, as root, at the end of the first boot. The image already holds mpv, the host and the
+        // service; the script copies in the video and this card's settings, then the video starts and starts
+        // again at every boot.
         var folder = $"{BootMount}/{PayloadFolder}";
         y.AppendLine("runcmd:");
         y.AppendLine($"  - [ bash, {folder}/firstboot.sh ]");

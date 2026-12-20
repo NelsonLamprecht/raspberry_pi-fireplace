@@ -1,14 +1,14 @@
 # Video Loop Imager
 
-The imager turns a blank SD card into a ready video loop player in one step. It writes **Raspberry Pi OS Lite (64-bit)** to the card, then adds the player, your video, and the settings the Pi applies on its first boot (hostname, log-in, SSH, Wi-Fi, time zone). Put the card in the Pi, power it on, and a few minutes later the video plays, with no keyboard, screen setup or network needed.
+The imager turns a blank SD card into a ready video loop player in one step. It writes the **Video Loop image** to the card: Raspberry Pi OS Lite (64-bit) with mpv, the sound tools and the player already installed, built by GitHub Actions (see [Building the image](#building-the-image)). Then it adds your video and the settings the Pi applies on its first boot (hostname, log-in, SSH, Wi-Fi, time zone). Put the card in the Pi, power it on, and a few minutes later the video plays, with no keyboard, screen setup or network needed.
 
-It runs on **Windows, macOS and Linux**, on the command line (`videoloop-imager`).
+It runs on **Windows, macOS and Linux**, on the command line (`videoloop-imager`). Windows needs nothing extra (no WSL).
 
 > Status: built and unit tested, but **not yet run against a real SD card or Pi**. Treat the first card as a test.
 
 ## Before the first run
 
-1. Build the Pi player once: `.\deploy\publish.ps1` on Windows or `./deploy/publish.sh` elsewhere. This makes `artifacts/pi`. Only the program `VideoLoopHost` is taken from there; the scripts (`install.sh`, `firstboot.sh`, `videoloop.service`) come from `deploy/` and `appsettings.json` from `src/VideoLoop.Host`, so they are always current. The imager warns if the host's source is newer than the build.
+1. Make sure there is an image to write. The imager takes the newest release image from GitHub, so **the first release must be built before the imager can run** (see [Building the image](#building-the-image)). Without one it stops with "No published release ... has a videoloop-\*.img.xz with a .sha256"; pass `--os-image` to use an image you have elsewhere.
 2. Have the video ready (for example `video.mkv` made by `VideoLoop.Prep`). Any format mpv plays works.
 3. Have an SSH key if you want to log in to the Pis: `ssh-keygen -t ed25519` makes `~/.ssh/id_ed25519.pub`.
 
@@ -24,19 +24,33 @@ Writing a whole disk needs administrator rights.
 
 `dotnet publish src/VideoLoop.Imager -c Release -r win-x64` (or `osx-arm64`, `linux-x64`) makes a single program to keep or share.
 
-Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json`). Useful options: `--video clip.mp4`, `--list` (show the disks and why any are refused), `--config other.json`. It asks for passwords each time and never saves them.
+Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json`). Useful options: `--video clip.mp4`, `--os-image <path|url>` (write this `.img` or `.img.xz` instead of the newest release image), `--list` (show the disks and why any are refused), `--config other.json`. It asks for passwords each time and never saves them.
 
 ## What it does
 
-1. **Gets the OS.** It reads the same catalogue the official Raspberry Pi Imager uses, downloads the current Lite 64-bit image, and checks its SHA-256. The download is cached, so the next card does not download again. It refuses images older than Trixie, because those do not use cloud-init. You can also choose a local `.img` or `.img.xz`.
-2. **Bundles mpv** (on by default). Your PC has no apt, so the imager does apt's job: it reads the Raspberry Pi and Debian Trixie package lists, works out every package mpv and alsa-utils need, together with any matching upgrades of packages already on the image, downloads those `.deb` files and checks each one's SHA-256. The bundle is a small local package repository and apt picks what it needs from it. They go on the card, so the first boot installs the player **with no network**. Raspberry Pi's own builds of ffmpeg and mpv, which have hardware video decoding, win over Debian's because they have higher versions, just as with apt.
-3. **Writes the card** and reads it back to check every byte (this can be switched off to save time).
-4. **Sets up the first boot** on the card's boot partition:
+1. **Gets the image.** It asks GitHub for the newest published release in `ImageRepository` that has a `videoloop-*.img.xz` and its `.sha256` (drafts and prereleases are skipped), downloads the image and checks it against the `.sha256`. The download is cached, so the next card does not download again. With `--os-image` (or `ImagePath`) it writes that local file or URL instead; it is checked against `<image>.sha256` when one sits next to it, and otherwise written with a warning.
+2. **Writes the card** and reads it back to check every byte (this can be switched off to save time). On the way, the boot partition is made bigger when the video would not fit on the stock one (about 512 MB).
+3. **Sets up the first boot** on the card's boot partition. Only this card's own files are added; the player and mpv are already in the image.
    - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes).
-   - `videoloop/`: the player, the video (as `video.mkv`), `appsettings.json` with your HDMI port and volume, the bundled packages, and `firstboot.sh`, which installs it all and then deletes the large files to free the boot partition.
+   - `videoloop/`: `firstboot.sh`, the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, and `asound.conf` for that HDMI port. `firstboot.sh` installs nothing: it copies these into place, switches the player on, and deletes `video.mkv` from the boot partition. On a card written with a stock Raspberry Pi OS image it stops with a clear message, because the player is not there.
    - `config.txt` and `cmdline.txt`: quiet boot and Bluetooth off, if chosen.
 
-On the Pi, the first boot's log is in `/var/log/videoloop-firstboot.log`.
+On the Pi, the first boot's log is in `/var/log/videoloop-firstboot.log`, and a copy is left on the boot partition as `videoloop/firstboot-log.txt`, so it can be read on a PC.
+
+## Building the image
+
+The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which runs `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the current Raspberry Pi OS Lite (64-bit), installs mpv, alsa-utils and `VideoLoopHost`, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256`.
+
+- **A release:** push a tag `image-vX.Y.Z` (for example `git tag image-v1.0.0 && git push origin image-v1.0.0`). The workflow attaches the image and its `.sha256` to a GitHub release with that tag, and the imager picks it up from then on. A tag containing `-` (for example `image-v1.0.0-rc1`) becomes a prerelease, which the imager ignores, so it is a safe way to test.
+- **A test build:** run the workflow by hand (Actions > image > Run workflow). The image is kept as a build artifact for 7 days instead of a release; download it and pass it with `--os-image`. The Run workflow button only appears once `image.yml` is on the default branch (`main`).
+- **On your own machine:** on arm64 Linux, or on x86-64 Linux with `qemu-user-static` (binfmt for aarch64) set up:
+
+  ```bash
+  dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o artifacts/pi
+  sudo deploy/build-image.sh --host artifacts/pi --out out --version 1.0.0-local
+  ```
+
+  It also needs `curl`, `jq`, `xz`, `sfdisk`, `e2fsck` and `resize2fs`. `--base-image <file.img.xz>` starts from a Raspberry Pi OS image you already have; `--help` lists the options.
 
 ## Safety
 
@@ -60,9 +74,8 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `VideoPath` | `video.mkv` | The video to loop |
-| `PublishFolder` | `artifacts/pi` | Output of the publish script (only `VideoLoopHost` is used) |
-| `ImagePath` | empty | Local image instead of downloading |
-| `BundlePackages` | true | Put mpv on the card for an offline first boot |
+| `ImagePath` | empty | A local `.img`/`.img.xz` or an http(s) URL to write instead of the newest release image (`--os-image` sets it) |
+| `ImageRepository` | `NelsonLamprecht/raspberry_pi-fireplace` | The GitHub repository (`owner/name`) whose releases hold the image |
 | `VerifyAfterWrite` | true | Read the card back after writing |
 | `HostnamePattern` | `videoloop-{rand}` | `{rand}` = 4 random letters/digits, `{n}` = card counter |
 | `UserName` | `pi` | The log-in account |
@@ -79,5 +92,5 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 
 ## Limits worth knowing
 
-- The bundled packages are matched to the newest packages in the archive, and the base system is assumed to be the one in the image. If Debian has since updated a base library that mpv needs a newer version of, the offline install stops with an error in the log; connect the Pi to a network and run `sudo /boot/firmware/videoloop/install.sh` again. Re-imaging with a fresh download also fixes it.
-- The boot partition is 512 MB. The player, a typical video and the packages fit with room to spare, but a very long video may not. The imager checks before writing.
+- The card gets whatever Raspberry Pi OS and mpv were current when the release image was built. For newer ones, build a new release.
+- An image given with `--os-image` is assumed to be a Video Loop image built from Raspberry Pi OS Trixie or newer. A stock Raspberry Pi OS image writes fine, but its first boot stops with an error because the player is not installed.

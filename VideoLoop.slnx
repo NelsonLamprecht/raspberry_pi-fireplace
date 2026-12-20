@@ -9,6 +9,7 @@
     <File Path=".gitignore" />
     <File Path="Directory.Build.props" />
     <File Path=".gitattributes" />
+    <File Path=".github/workflows/image.yml" />
   </Folder>
   <Folder Name="/deploy/">
     <File Path="deploy/asound.conf" />
@@ -17,6 +18,7 @@
     <File Path="deploy/firstboot.sh" />
     <File Path="deploy/publish.sh" />
     <File Path="deploy/publish.ps1" />
+    <File Path="deploy/build-image.sh" />
   </Folder>
   <Project Path="src/VideoLoop.Host/VideoLoop.Host.csproj" />
   <Project Path="src/VideoLoop.Prep/VideoLoop.Prep.csproj" />

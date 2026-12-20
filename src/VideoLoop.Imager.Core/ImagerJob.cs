@@ -1,8 +1,9 @@
 namespace VideoLoop.Imager;
 
 /// <summary>
-/// The steps both the command-line tool and the GUI run: prepare everything that does not touch a card
-/// (check files, get the OS image, bundle packages), then write and set up one card at a time.
+/// The steps the command-line tool runs: prepare everything that does not touch a card (check the per-card
+/// files, get the prebuilt Video Loop image, which already holds mpv and the player), then write one card at a
+/// time and add only that card's files: the first-boot script, the video and the generated settings.
 /// </summary>
 public sealed class ImagerJob(ImagerSettings settings)
 {
@@ -10,19 +11,12 @@ public sealed class ImagerJob(ImagerSettings settings)
     private const string SolutionFile = "VideoLoop.slnx";
 
     /// <summary>
-    /// Files taken from the publish folder. Only the built program: everything else in that folder is a copy of
-    /// a source file, and a copy that is days old silently puts old scripts on the card (it happened: a stale
-    /// firstboot.sh looked for loop.mp4 after the video had been renamed video.mkv, so nothing was installed).
+    /// Scripts copied straight from the repository's deploy/ folder. Only the first-boot script: the player
+    /// program, its service and mpv are already in the image.
     /// </summary>
-    private static readonly string[] RequiredPublishFiles = ["VideoLoopHost"];
+    private static readonly string[] RequiredDeployFiles = ["firstboot.sh"];
 
-    /// <summary>
-    /// Scripts copied straight from the repository's deploy/ folder. They are source files, not build output,
-    /// so the repository's copy is always the current one.
-    /// </summary>
-    private static readonly string[] RequiredDeployFiles = ["install.sh", "videoloop.service", "firstboot.sh"];
-
-    /// <summary>Name the video gets on the card; install.sh installs it as /opt/videoloop/video.mkv.</summary>
+    /// <summary>Name the video gets on the card; firstboot.sh copies it to /opt/videoloop/video.mkv.</summary>
     private const string VideoNameOnCard = "video.mkv";
 
     public ImagerSettings Settings { get; } = settings;
@@ -31,7 +25,7 @@ public sealed class ImagerJob(ImagerSettings settings)
 
     public Payload? Payload { get; private set; }
 
-    /// <summary>Checks the files, downloads (or finds) the OS image and the packages. Touches no disk.</summary>
+    /// <summary>Checks the files and downloads (or finds) the OS image. Touches no disk.</summary>
     public async Task PrepareAsync(CancellationToken cancel)
     {
         Payload = BuildPayload();
@@ -43,22 +37,6 @@ public sealed class ImagerJob(ImagerSettings settings)
             // Bookworm and older used a firstrun.sh script instead of cloud-init; our files would be ignored.
             throw new InvalidOperationException(
                 $"This image sets itself up with '{Image.InitFormat}', not cloud-init. Use Raspberry Pi OS Trixie or newer.");
-        }
-
-        if (Settings.BundlePackages)
-        {
-            var debFolder = Path.Combine(Settings.CacheFolder, "bundle");
-            if (Directory.Exists(debFolder))
-            {
-                Directory.Delete(debFolder, recursive: true);
-            }
-
-            // The image's real package list, so the bundle can also carry the same-source upgrades of packages the
-            // image already has (see PackageIndex.Resolve). Without it (null) the bundle is still mpv's complete
-            // dependency set, but an upgrade that drags along an installed sibling may be missing.
-            var installed = await InstalledPackages.LoadAsync(Image, Settings.CacheFolder, cancel);
-            await OfflinePackages.FetchAsync(Settings.CacheFolder, debFolder, installed, cancel);
-            Payload = Payload with { DebFolder = debFolder };
         }
     }
 
@@ -106,7 +84,7 @@ public sealed class ImagerJob(ImagerSettings settings)
 
         if (Image.ExtractSha256 is not null && sourceSha != Image.ExtractSha256)
         {
-            throw new InvalidDataException("The image decompressed to different bytes than Raspberry Pi published. Delete the cached image and try again.");
+            throw new InvalidDataException("The image decompressed to different bytes than were published. Delete the cached image and try again.");
         }
 
         if (Settings.VerifyAfterWrite)
@@ -123,7 +101,7 @@ public sealed class ImagerJob(ImagerSettings settings)
         BootPartition.Prepare(boot, Settings, answers, Payload);
         platform.Eject(disk, boot);
         Report.Message($"Done: {answers.Hostname} is ready. Put the card in the Pi and power it on.");
-        Report.Message("The first boot takes a few minutes: it sets itself up, installs the player, then the video starts.");
+        Report.Message("The first boot takes a minute or two: it sets itself up, copies the video, then the video starts.");
     }
 
     /// <summary>Reads the public SSH keys named in the settings. Only .pub files are ever read.</summary>
@@ -186,22 +164,11 @@ public sealed class ImagerJob(ImagerSettings settings)
     private Payload BuildPayload()
     {
         var root = FindRepositoryRoot();
-        var publish = Path.GetFullPath(Settings.PublishFolder, root);
         var deploy = Path.Combine(root, "deploy");
         var hostSource = Path.Combine(root, "src", "VideoLoop.Host");
         var video = Path.GetFullPath(Settings.VideoPath, root);
 
-        // The built program is the one thing that has to come from the publish folder.
-        foreach (var name in RequiredPublishFiles)
-        {
-            if (!File.Exists(Path.Combine(publish, name)))
-            {
-                throw new FileNotFoundException($"{name} is missing from {publish}. Build it first with deploy/publish.ps1 (or publish.sh).");
-            }
-        }
-
-        // The scripts always come from deploy/, never from the publish folder, so an old build cannot
-        // put old scripts on the card.
+        // The script comes from deploy/ in the repository, so the card always gets the current one.
         foreach (var name in RequiredDeployFiles)
         {
             var path = Path.Combine(deploy, name);
@@ -211,8 +178,8 @@ public sealed class ImagerJob(ImagerSettings settings)
             }
         }
 
-        // publish only copies appsettings.json verbatim, so the source copy is the same file without the risk
-        // of being out of date.
+        // The host's own appsettings.json is the base the card's copy is generated from, so every setting the
+        // imager does not change keeps its tested default.
         var appSettings = Path.Combine(hostSource, "appsettings.json");
         if (!File.Exists(appSettings))
         {
@@ -224,48 +191,13 @@ public sealed class ImagerJob(ImagerSettings settings)
             throw new FileNotFoundException($"Video not found: {video}");
         }
 
-        WarnIfPublishIsStale(publish, hostSource);
-
         // asound.conf is generated from the settings and appsettings.json is rewritten from them, so neither
         // is in this list.
-        var files = RequiredPublishFiles
-            .Select(n => (Path.Combine(publish, n), n))
-            .Concat(RequiredDeployFiles.Select(n => (Path.Combine(deploy, n), n)))
+        var files = RequiredDeployFiles
+            .Select(n => (Path.Combine(deploy, n), n))
             .Append((video, VideoNameOnCard))
             .ToList();
-        return new Payload(files, appSettings, null);
-    }
-
-    /// <summary>
-    /// Warns when the host's source changed after the Pi program was last built. The program still comes from
-    /// the publish folder, so a forgotten rebuild would put old player code on the card. Only a warning: the
-    /// timestamps can be wrong (a fresh checkout touches every file) and the old build may be what is wanted.
-    /// </summary>
-    private static void WarnIfPublishIsStale(string publish, string hostSource)
-    {
-        if (!Directory.Exists(hostSource))
-        {
-            return;
-        }
-
-        var built = File.GetLastWriteTimeUtc(Path.Combine(publish, "VideoLoopHost"));
-        var extensions = new[] { ".cs", ".csproj", ".json" };
-
-        // bin/ and obj/ hold build output, which is always newer than the last publish and says nothing.
-        var newer = Directory.EnumerateFiles(hostSource, "*", SearchOption.AllDirectories)
-            .Where(f => extensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
-            .Where(f => !IsUnderBuildOutput(Path.GetRelativePath(hostSource, f)))
-            .FirstOrDefault(f => File.GetLastWriteTimeUtc(f) > built);
-        if (newer is not null)
-        {
-            Report.Warning($"The Pi program in {publish} is older than its source ({Path.GetFileName(newer)} changed since). Run deploy/publish.ps1 (or publish.sh) again.");
-        }
-    }
-
-    private static bool IsUnderBuildOutput(string relativePath)
-    {
-        var first = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
-        return first.Equals("bin", StringComparison.OrdinalIgnoreCase) || first.Equals("obj", StringComparison.OrdinalIgnoreCase);
+        return new Payload(files, appSettings);
     }
 
     private static string FindRepositoryRoot()
