@@ -8,14 +8,24 @@
 #
 #   --host        output of "dotnet publish src/VideoLoop.Host -c Release -r linux-arm64" (VideoLoopHost and
 #                 appsettings.json)
-#   --out         where the finished videoloop-<version>-<release date>-arm64-lite.img.xz and its .sha256 go;
-#                 the downloaded base image is cached in <out>/cache
+#   --out         where the finished videoloop-<version>-<release date>-arm64-lite.img.xz, its .sha256 and its
+#                 .manifest.txt go; the downloaded base image is cached in <out>/cache
 #   --version     version written into the image (/opt/videoloop/IMAGE-VERSION) and the file name
 #   --base-image  use this Raspberry Pi OS Lite arm64 .img.xz instead of downloading the current one
 #   --extra-mb    how much to grow the root partition by, in MB (default 1024)
 #
-# videoloop.service is installed but NOT enabled: firstboot.sh (run by cloud-init on the card's first boot)
-# enables it once the card's own video and settings are in place.
+# videoloop.service is installed but NOT enabled: firstboot.sh (baked into the image as
+# /opt/videoloop/firstboot.sh and run by cloud-init on the card's first boot) enables it once the card's own
+# video and settings are in place.
+#
+# Provenance: every image records exactly what it was built from, so any card can be traced back to it.
+#   /opt/videoloop/image-manifest.txt (inside the image) and <image>.manifest.txt (next to the .img.xz, attached
+#   to the GitHub release) hold the git commit (with "-dirty" when the working tree had uncommitted changes),
+#   the build time, who built it (ci or local), the base image's URL and SHA-256, the SHA-256 of each file
+#   copied in, and the full package list (dpkg-query) of the finished image. The copy next to the .img.xz also
+#   holds the finished image's uncompressed size and SHA-256, which the imager uses to check that the card is
+#   big enough before writing and that the image decompressed to exactly the published bytes. Those two values
+#   cannot be inside the image itself: writing them in would change the very bytes they describe.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,7 +37,7 @@ Usage: sudo deploy/build-image.sh --host <publish dir> --out <dir> --version <v>
 
 Builds a Raspberry Pi OS Lite arm64 image with mpv, alsa-utils and VideoLoopHost preinstalled.
   --host        dotnet publish output for linux-arm64 (VideoLoopHost, appsettings.json)
-  --out         output directory for the .img.xz and .sha256 (base image cached in <out>/cache)
+  --out         output directory for the .img.xz, .sha256 and .manifest.txt (base image cached in <out>/cache)
   --version     version string written to /opt/videoloop/IMAGE-VERSION and the file name
   --base-image  local Raspberry Pi OS Lite arm64 .img.xz to start from (default: download the current one)
   --extra-mb    MB to grow the root partition by (default 1024)
@@ -72,15 +82,57 @@ if [ "$(uname -m)" != aarch64 ] && [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 
   die "this machine is $(uname -m); run on arm64 or install qemu-user-static (binfmt qemu-aarch64)"
 fi
 
-for cmd in curl jq xz losetup sfdisk e2fsck resize2fs sha256sum chroot mount; do
+for cmd in curl jq xz losetup sfdisk e2fsck resize2fs sha256sum chroot mount stat; do
   command -v "$cmd" >/dev/null || die "missing command: $cmd"
 done
 
 [ -f "$HOST_DIR/VideoLoopHost" ] || die "not found: $HOST_DIR/VideoLoopHost (dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o <dir>)"
 [ -f "$HOST_DIR/appsettings.json" ] || die "not found: $HOST_DIR/appsettings.json"
-for f in asound.conf videoloop.service; do
+for f in asound.conf videoloop.service firstboot.sh; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
 done
+
+# ----- Provenance: which source this image is built from -----
+# In GitHub Actions the commit is the one the workflow checked out (GITHUB_SHA; the workflow passes it through
+# sudo with --preserve-env). Elsewhere it is read from git. safe.directory: this script runs as root while the
+# repository usually belongs to the user who cloned it, and git refuses to read a repository owned by someone
+# else unless told it is safe.
+repo_git() {
+  git -c safe.directory="$REPO" -C "$REPO" "$@"
+}
+
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  BUILDER=ci
+else
+  BUILDER=local
+fi
+
+COMMIT=""
+if [ -n "${GITHUB_SHA:-}" ]; then
+  COMMIT="$GITHUB_SHA"
+elif command -v git >/dev/null && repo_git rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  COMMIT="$(repo_git rev-parse HEAD)"
+fi
+
+# "-dirty" marks an image built from a working tree with uncommitted changes to tracked files: the commit alone
+# then does not describe what went in. Untracked files are ignored, because build output (artifacts/, out/)
+# is untracked too.
+if [ -z "$COMMIT" ]; then
+  COMMIT=unknown
+  echo "WARNING: the git commit could not be found (not a git checkout, and GITHUB_SHA is not set); the manifest says 'unknown'." >&2
+elif command -v git >/dev/null && [ -n "$(repo_git status --porcelain --untracked-files=no 2>/dev/null || true)" ]; then
+  COMMIT="$COMMIT-dirty"
+  echo "WARNING: the working tree has uncommitted changes; the manifest records the commit as $COMMIT." >&2
+fi
+
+# A link to the Actions run that built the image, so a CI image can be traced to its full build log.
+CI_RUN=""
+if [ "$BUILDER" = ci ] && [ -n "${GITHUB_SERVER_URL:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ]; then
+  CI_RUN="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+fi
+
+BUILT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "Building from commit $COMMIT ($BUILDER)"
 
 mkdir -p "$OUT/cache"
 OUT="$(cd "$OUT" && pwd)"
@@ -92,6 +144,8 @@ EXTRACT_SHA256=""
 if [ -n "$BASE_IMAGE" ]; then
   [ -f "$BASE_IMAGE" ] || die "base image not found: $BASE_IMAGE"
   BASE_NAME="$(basename "$BASE_IMAGE")"
+  # Recorded in the manifest; a local file has no download address.
+  BASE_URL="local file ($BASE_NAME)"
   # Raspberry Pi OS file names start with the release date, e.g. 2025-05-13-raspios-bookworm-arm64-lite.img.xz.
   if [[ "$BASE_NAME" =~ ^([0-9]{4}-[0-9]{2}-[0-9]{2}) ]]; then
     RELEASE_DATE="${BASH_REMATCH[1]}"
@@ -128,8 +182,12 @@ else
     actual="$(stat -c %s "$BASE_IMAGE")"
     [ "$actual" = "$DOWNLOAD_SIZE" ] || die "downloaded size $actual does not match image_download_size $DOWNLOAD_SIZE"
   fi
+  BASE_URL="$URL"
 fi
-echo "Base image: $BASE_NAME (release $RELEASE_DATE)"
+# The SHA-256 of the compressed base image exactly as it was used, so the manifest pins the starting point
+# even if Raspberry Pi later replaces the file behind the same URL.
+BASE_SHA256="$(sha256sum "$BASE_IMAGE" | cut -d' ' -f1)"
+echo "Base image: $BASE_NAME (release $RELEASE_DATE, SHA-256 $BASE_SHA256)"
 
 # ----- Prepare a working copy, grown to make room for the packages -----
 IMG="$WORK/work.img"
@@ -239,14 +297,54 @@ install -m 0644 "$HOST_DIR/appsettings.json" "$MNT/opt/videoloop/appsettings.jso
 install -m 0644 "$REPO/deploy/asound.conf" "$MNT/etc/asound.conf"
 # Installed but not enabled: firstboot.sh enables it once the video is in place.
 install -m 0644 "$REPO/deploy/videoloop.service" "$MNT/etc/systemd/system/videoloop.service"
+# The first-boot script travels inside the image, so a card always runs the script that was built (and is
+# recorded in the manifest) with this image, never whatever happens to be in the imager's working copy.
+# The imager's cloud-init user-data runs it as: bash /opt/videoloop/firstboot.sh /boot/firmware/videoloop
+install -m 0755 "$REPO/deploy/firstboot.sh" "$MNT/opt/videoloop/firstboot.sh"
 
 cat > "$MNT/opt/videoloop/IMAGE-VERSION" <<EOF
 version: $VERSION
 base image: $BASE_NAME
 base release date: $RELEASE_DATE
-built (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)
+built (UTC): $BUILT_UTC
+commit: $COMMIT
 EOF
 chmod 0644 "$MNT/opt/videoloop/IMAGE-VERSION"
+
+# ----- Manifest (see "Provenance" at the top) -----
+# One "key: value" per line, then a "[packages]" line and one "package version architecture" line per
+# installed package. The imager reads the key lines (it stops at "[packages]"); firstboot.sh logs the commit.
+MANIFEST_HEAD="$WORK/manifest-head.txt"
+MANIFEST_PACKAGES="$WORK/manifest-packages.txt"
+cat > "$MANIFEST_HEAD" <<EOF
+format: videoloop-image-manifest/1
+version: $VERSION
+commit: $COMMIT
+builder: $BUILDER
+ci-run: ${CI_RUN:-none}
+built-utc: $BUILT_UTC
+base-image-name: $BASE_NAME
+base-image-url: $BASE_URL
+base-image-sha256: $BASE_SHA256
+base-release-date: $RELEASE_DATE
+base-extract-sha256: ${EXTRACT_SHA256:-not published}
+videoloophost-sha256: $(sha256sum "$HOST_DIR/VideoLoopHost" | cut -d' ' -f1)
+appsettings-sha256: $(sha256sum "$HOST_DIR/appsettings.json" | cut -d' ' -f1)
+firstboot-sha256: $(sha256sum "$REPO/deploy/firstboot.sh" | cut -d' ' -f1)
+videoloop-service-sha256: $(sha256sum "$REPO/deploy/videoloop.service" | cut -d' ' -f1)
+asound-conf-sha256: $(sha256sum "$REPO/deploy/asound.conf" | cut -d' ' -f1)
+EOF
+# The ${...} are dpkg-query's own format fields, not shell variables, so the single quotes are deliberate.
+# shellcheck disable=SC2016
+in_chroot dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' | LC_ALL=C sort > "$MANIFEST_PACKAGES"
+[ -s "$MANIFEST_PACKAGES" ] || die "dpkg-query listed no packages"
+{
+  cat "$MANIFEST_HEAD"
+  echo "packages: $(wc -l < "$MANIFEST_PACKAGES")"
+  echo "[packages]"
+  cat "$MANIFEST_PACKAGES"
+} > "$MNT/opt/videoloop/image-manifest.txt"
+chmod 0644 "$MNT/opt/videoloop/image-manifest.txt"
 
 # ----- Clean up the chroot -----
 in_chroot apt-get clean
@@ -277,9 +375,32 @@ trap - EXIT
 
 # ----- Compress -----
 NAME="videoloop-${VERSION}-${RELEASE_DATE}-arm64-lite.img.xz"
+
+# The finished image's own size and SHA-256, before compression: the imager checks that the card is big enough
+# before it writes anything, and checks the decompressed bytes against this SHA-256 while writing.
+IMAGE_SIZE="$(stat -c %s "$IMG")"
+IMAGE_SHA256="$(sha256sum "$IMG" | cut -d' ' -f1)"
+
 echo "Compressing to $OUT/$NAME"
 xz -T0 -c "$IMG" > "$OUT/$NAME"
 rm -f "$IMG"
 (cd "$OUT" && sha256sum "$NAME" > "$NAME.sha256")
+
+# The manifest published next to the image: the same lines as /opt/videoloop/image-manifest.txt plus what can
+# only be known once the image is finished.
+{
+  cat "$MANIFEST_HEAD"
+  echo "image-name: $NAME"
+  echo "image-size-uncompressed: $IMAGE_SIZE"
+  echo "image-sha256-uncompressed: $IMAGE_SHA256"
+  echo "image-sha256-xz: $(cut -d' ' -f1 "$OUT/$NAME.sha256")"
+  echo "packages: $(wc -l < "$MANIFEST_PACKAGES")"
+  echo "[packages]"
+  cat "$MANIFEST_PACKAGES"
+} > "$OUT/$NAME.manifest.txt"
+rm -f "$MANIFEST_HEAD" "$MANIFEST_PACKAGES"
+
 echo "Done: $OUT/$NAME"
 cat "$OUT/$NAME.sha256"
+# The key lines of the manifest (everything up to the package list), for the build log.
+sed '/^\[packages\]$/q' "$OUT/$NAME.manifest.txt"

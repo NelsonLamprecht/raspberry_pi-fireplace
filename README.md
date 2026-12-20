@@ -18,6 +18,8 @@ Step by step, with settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md
 
 Or skip the manual install: the **imager** writes a prebuilt Raspberry Pi OS image with the player and mpv preinstalled straight to an SD card, adds your video, Wi-Fi and SSH settings, and the first boot needs no network. Once set up, the card runs read-only (writes go to RAM), so pulling the power cannot corrupt it. The image is built by GitHub Actions and published as a release. It runs on the command line on Windows, macOS and Linux: **[docs/IMAGER.md](docs/IMAGER.md)**.
 
+Every card is traceable: the image carries a manifest (git commit, base image, every package and version), and the imager writes a `provenance.json` (imager version, release, image and video SHA-256s, settings without secrets) to each card and to `out/cards/` in the repository. Pin a release with `ImageTag` so a whole batch of cards is identical. See [Provenance](docs/IMAGER.md#provenance-tracing-a-card) and [Pinning a release](docs/IMAGER.md#pinning-a-release).
+
 ## Preparing a clip
 
 Prepare any clip the Pi cannot decode in hardware, such as AV1 (the Pi 4 has no AV1 hardware decoder). From the repository root, in PowerShell:
@@ -44,8 +46,13 @@ Then choose `loop.mkv` as the **Video file** in the imager. More examples: [docs
 | `src/VideoLoop.Imager` | The imager, on the command line (`videoloop-imager`: Windows, macOS, Linux) |
 | `src/VideoLoop.Imager.Core` | The imager's working parts: image download, disk writing, first-boot files |
 | `tests/VideoLoop.Imager.Tests` | Tests for the imager parts that need no SD card |
-| `deploy/` | The systemd service, HDMI sound setting, installer, first-boot and publish scripts for the Pi, and `build-image.sh`, which builds the SD card image |
-| `.github/workflows/image.yml` | Builds the SD card image and attaches it to a release when an `image-vX.Y.Z` tag is pushed |
+| `tests/VideoLoop.Prep.Tests` | Tests for the clip preparation tool that need no ffmpeg |
+| `deploy/` | The systemd service, HDMI sound setting, installer and publish scripts for the Pi, the first-boot script (baked into the image), and `build-image.sh`, which builds the SD card image and its manifest |
+| `.github/workflows/ci.yml` | Builds (warnings are errors), tests and shellchecks every pull request and every push to `main` |
+| `.github/workflows/image.yml` | Tests, then builds the SD card image and attaches it with its `.sha256` and `.manifest.txt` to a release when an `image-vX.Y.Z` tag on a `main` commit is pushed |
+| `Directory.Build.props` | Shared build settings: style rules as warnings, and the version (`0.1.0`) stamped with the git commit (`0.1.0+<commit>`, `-dirty` for uncommitted changes), which the host logs and the imager records on every card |
+| `global.json` | Pins the .NET SDK to the 11.0 band (any newer 11.0 feature release is used) |
+| `out/` | Not in git: local output, such as `out/cards/`, the imager's record of every card written, and `out/cache/`, its downloaded images |
 | `docs/VIDEO.md` | The setup guide |
 | `docs/IMAGER.md` | The imager guide |
 

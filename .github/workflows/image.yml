@@ -3,6 +3,17 @@
 #   - Push a tag "image-v<version>" (for example image-v1.2.0) to publish a GitHub release with the image.
 #     A version containing "-" (for example image-v1.2.0-rc1) becomes a prerelease.
 #   - Run it by hand (Actions > image > Run workflow) to get the image as a short-lived build artifact.
+#
+# Trust and traceability:
+#   - The tests run before the image is built; a failing test stops the build.
+#   - A release is only published for a tag on a commit that is already on main (merged and reviewed), checked
+#     with "git merge-base --is-ancestor". Protect the image-v* tags themselves with a tag ruleset (see
+#     docs/IMAGER.md, "Who can publish an image").
+#   - A release that already has files is never overwritten: publishing fails instead, so the image behind a tag
+#     never changes once published. Delete the release (or use a new tag) to publish again on purpose.
+#   - The build job runs with a read-only token; only the small release job, which runs no build code, can write.
+#   - Every image is published with <image>.manifest.txt: commit, base image, package list, uncompressed size and
+#     SHA-256 (see deploy/build-image.sh).
 name: image
 
 on:
@@ -11,8 +22,9 @@ on:
     tags:
       - 'image-v*'
 
+# Read-only by default; the release job below asks for write access for itself only.
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: image-${{ github.ref }}
@@ -22,12 +34,32 @@ jobs:
   build:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
+      # fetch-depth 0: the whole history, so the main-branch check below can see main. The token is not kept
+      # in the checkout (persist-credentials: false): nothing in this job pushes.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Fail fast, before the long build, when the tag is not on main. The release job checks again.
+      - name: Check the tag is on main
+        if: github.ref_type == 'tag'
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Merge the change into main first, then tag a commit on main."
+            exit 1
+          fi
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '11.0.x'
+          global-json-file: global.json
+
+      # The same checks as the ci workflow, so no image is ever built from code whose tests fail.
+      - name: Test
+        run: dotnet test VideoLoop.slnx -c Release
 
       - name: Install image tools
         run: |
@@ -39,6 +71,7 @@ jobs:
         run: dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o artifacts/pi
 
       - name: Work out the version
+        id: version
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             VERSION="${GITHUB_REF_NAME#image-v}"
@@ -46,50 +79,95 @@ jobs:
             VERSION="dev-${GITHUB_SHA::7}"
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Image version: $VERSION"
 
+      # --preserve-env passes the commit and the run's address through sudo (which otherwise clears the
+      # environment), so the image manifest records the exact commit and links to this run.
       - name: Build the image
         run: |
-          sudo deploy/build-image.sh --host artifacts/pi --out out --version "$VERSION"
+          sudo --preserve-env=GITHUB_ACTIONS,GITHUB_SHA,GITHUB_SERVER_URL,GITHUB_REPOSITORY,GITHUB_RUN_ID \
+            deploy/build-image.sh --host artifacts/pi --out out --version "$VERSION"
           sudo chown -R "$USER" out
 
-      # Manual runs: keep the image as a build artifact only.
-      - name: Upload the image (manual run)
-        if: github.event_name == 'workflow_dispatch'
+      # Manual runs keep the image as a build artifact only; tag runs hand it to the release job this way.
+      - name: Upload the image
         uses: actions/upload-artifact@v4
         with:
           name: videoloop-image-${{ env.VERSION }}
           path: |
             out/videoloop-*.img.xz
             out/videoloop-*.img.xz.sha256
+            out/videoloop-*.img.xz.manifest.txt
           # Already xz-compressed; compressing again only costs time.
           compression-level: 0
           # Test builds only; tagged builds live on the release.
           retention-days: 7
           if-no-files-found: error
 
-      - name: Publish the release (tag)
-        if: github.ref_type == 'tag'
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # The only job that may write: it creates the release and attaches the files.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Not publishing."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: videoloop-image-${{ needs.build.outputs.version }}
+          path: out
+
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
+          shopt -s nullglob
+          files=(out/videoloop-*.img.xz out/videoloop-*.img.xz.sha256 out/videoloop-*.img.xz.manifest.txt)
+          # One image, its checksum and its manifest: anything else means the build went wrong.
+          if [ "${#files[@]}" -ne 3 ]; then
+            echo "::error::Expected an image, its .sha256 and its .manifest.txt; found: ${files[*]:-nothing}"
+            exit 1
+          fi
+
           prerelease=()
           if [[ "$VERSION" == *-* ]]; then
             prerelease=(--prerelease)
           fi
           title="Video Loop image $VERSION"
-          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file. Base image details are in /opt/videoloop/IMAGE-VERSION on the card."
-          # A release for this tag may already exist, for example one created on
-          # GitHub's site before this build finished. gh release create would fail
-          # on it, so upload into the existing release and update its details instead.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" out/videoloop-*.img.xz out/videoloop-*.img.xz.sha256 --clobber
-            gh release edit "$GITHUB_REF_NAME" \
+          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card."
+
+          # A release for this tag may already exist, for example one created on GitHub's site before this build
+          # finished. Upload into it only while it has no files: a published image is never replaced (no
+          # --clobber), so the files behind a tag cannot change after cards were written from them.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            count="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
+            if [ "$count" -ne 0 ]; then
+              echo "::error::Release $GITHUB_REF_NAME already has $count file(s). Published images are never replaced; delete the release first, or tag a new version."
+              exit 1
+            fi
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY"
+            gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
               --title "$title" \
               --notes "$notes" \
               "${prerelease[@]}"
           else
-            gh release create "$GITHUB_REF_NAME" out/videoloop-*.img.xz out/videoloop-*.img.xz.sha256 \
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
               --title "$title" \
               --notes "$notes" \
               "${prerelease[@]}"

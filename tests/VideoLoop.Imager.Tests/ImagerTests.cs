@@ -82,7 +82,11 @@ public class BootPartitionTests : IDisposable
         Assert.Contains("hostname: \"living-room\"", userData);
         Assert.Contains("lock_passwd: true", userData);
         Assert.Contains("- \"ssh-ed25519 AAAAkey me@pc\"", userData);
-        Assert.Contains("/boot/firmware/videoloop/firstboot.sh", userData);
+
+        // The first-boot script is the one baked into the image, given the payload folder; nothing is run from
+        // the boot partition.
+        Assert.Contains("exec bash /opt/videoloop/firstboot.sh /boot/firmware/videoloop", userData);
+        Assert.DoesNotContain("/boot/firmware/videoloop/firstboot.sh", userData);
 
         // The wizard is masked on the kernel command line instead (see below); anything cloud-init does about it
         // runs too late and printed a red FAILED line on a real Pi.
@@ -145,6 +149,9 @@ public class BootPartitionTests : IDisposable
     }
 }
 
+// Shares a collection with ImagerSettingsTests: loading an old settings file writes warnings through the static
+// Report.Warning, which those tests capture.
+[Collection(nameof(Report))]
 public class ReleaseImageTests
 {
     /// <summary>A SHA-256 as 64 hex digits (256 bits at 4 bits per digit).</summary>
@@ -283,7 +290,7 @@ public class ReleaseImageTests
     public void ReleasesUrlPointsAtTheGitHubApi()
     {
         Assert.Equal(
-            "https://api.github.com/repos/NelsonLamprecht/raspberry_pi-fireplace/releases?per_page=30",
+            "https://api.github.com/repos/NelsonLamprecht/videoloop-raspberrypi/releases?per_page=30",
             ReleaseImage.ReleasesUrl(ReleaseImage.DefaultRepository));
     }
 

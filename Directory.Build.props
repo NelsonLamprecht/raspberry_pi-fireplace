@@ -7,4 +7,53 @@
     <AnalysisLevel>latest</AnalysisLevel>
   </PropertyGroup>
 
+  <!-- Version stamping, so every program (and every SD card the imager writes) can be traced to the exact
+       source it was built from.
+         Version              the release number; raise it by hand when something worth naming changes.
+         SourceRevisionId     the git commit, filled in by the target below. The SDK appends it to the
+                              informational version as "+<commit>", for example 0.1.0+3f2c...e9, which the
+                              host logs at start and the imager writes into each card's provenance.json.
+       Building from a copy without git (a zip download) still works: the commit is then simply left out. -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+  </PropertyGroup>
+
+  <!-- Runs before the SDK's own source-control step (which also reads the commit when the SDK's git support is
+       active) and before the assembly attributes are generated, so ours wins and is never added twice.
+       Nothing here may fail the build:
+         - IgnoreExitCode: "not a git repository" or "git: command not found" (exit 127 on Linux and macOS,
+           9009 from cmd.exe on Windows) only leaves the commit out;
+         - StandardErrorImportance="low": git's complaint does not show up as noise in a normal build log.
+       A tree with uncommitted changes to tracked files gets "-dirty" after the commit, the same marker
+       deploy/build-image.sh writes into the image manifest, so a locally modified build is never mistaken for
+       the commit it started from. (Untracked files are ignored: build output and imager.json are untracked.) -->
+  <Target Name="VideoLoopSourceRevision"
+          BeforeTargets="InitializeSourceControlInformation;GetAssemblyVersion;AddSourceRevisionToInformationalVersion;GenerateAssemblyInfo"
+          Condition="'$(SourceRevisionId)' == ''">
+    <Exec Command="git rev-parse HEAD"
+          WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_VideoLoopGitCommit" />
+      <Output TaskParameter="ExitCode" PropertyName="_VideoLoopGitExitCode" />
+    </Exec>
+
+    <Exec Command="git status --porcelain --untracked-files=no"
+          Condition="'$(_VideoLoopGitExitCode)' == '0'"
+          WorkingDirectory="$(MSBuildThisFileDirectory)"
+          ConsoleToMSBuild="true"
+          IgnoreExitCode="true"
+          StandardOutputImportance="low"
+          StandardErrorImportance="low">
+      <Output TaskParameter="ConsoleOutput" PropertyName="_VideoLoopGitStatus" />
+    </Exec>
+
+    <PropertyGroup Condition="'$(_VideoLoopGitExitCode)' == '0' And '$(_VideoLoopGitCommit)' != ''">
+      <SourceRevisionId>$(_VideoLoopGitCommit.Trim())</SourceRevisionId>
+      <SourceRevisionId Condition="'$(_VideoLoopGitStatus)' != ''">$(SourceRevisionId)-dirty</SourceRevisionId>
+    </PropertyGroup>
+  </Target>
+
 </Project>

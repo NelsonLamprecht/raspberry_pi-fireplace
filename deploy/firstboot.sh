@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 # Runs once, as root, at the end of the Pi's first boot (cloud-init "runcmd" in user-data, written by the
-# Video Loop prep tool). The card must have been written with the Video Loop image (videoloop-*.img.xz from
-# the GitHub releases), which already contains mpv, alsa-utils, the host program (/opt/videoloop/VideoLoopHost)
-# and videoloop.service, so nothing is installed here and no network is needed. The prep tool left the
-# card's own files in /boot/firmware/videoloop:
-#   video.mkv, appsettings.json, asound.conf (and this script)
+# Video Loop imager). This script is part of the Video Loop image (videoloop-*.img.xz from the GitHub
+# releases): deploy/build-image.sh installs it as /opt/videoloop/firstboot.sh, next to mpv, alsa-utils, the
+# host program (/opt/videoloop/VideoLoopHost) and videoloop.service, so nothing is installed here and no
+# network is needed. Because it travels inside the image, every card runs exactly the script recorded in the
+# image's manifest (/opt/videoloop/image-manifest.txt).
+#
+#   bash /opt/videoloop/firstboot.sh [payload folder]      (default: /boot/firmware/videoloop)
+#
+# The imager leaves the card's own files in the payload folder on the boot partition:
+#   video.mkv, appsettings.json, asound.conf, provenance.json (and no-overlay.txt when the overlay is off)
 # This script copies them into place, switches the player on, then switches on the read-only overlay file
 # system and restarts once (see "Read-only root" below).
-# Output goes to /var/log/videoloop-firstboot.log as well as the boot log.
+# Output goes to /var/log/videoloop-firstboot.log as well as the boot log, and a diagnostics copy is left in
+# the payload folder as firstboot-log.txt.
 set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="${1:-/boot/firmware/videoloop}"
 exec > >(tee -a /var/log/videoloop-firstboot.log) 2>&1
 
 # ----- What the person in front of the TV sees -----
@@ -104,6 +110,13 @@ write_diagnostics() {
     echo "===== /opt/videoloop/IMAGE-VERSION ====="
     cat /opt/videoloop/IMAGE-VERSION 2>/dev/null || echo "(missing: not the Video Loop image?)"
     echo
+    # The manifest's key lines only (it stops at the package list, which is long and stays in the image).
+    echo "===== /opt/videoloop/image-manifest.txt (up to the package list) ====="
+    sed '/^\[packages\]$/q' /opt/videoloop/image-manifest.txt 2>/dev/null || echo "(missing: image built before manifests were added)"
+    echo
+    echo "===== /opt/videoloop/provenance.json (how this card was written) ====="
+    cat /opt/videoloop/provenance.json 2>/dev/null || echo "(missing: not copied yet, or the imager wrote none)"
+    echo
     echo "===== /boot/firmware/cmdline.txt (overlayroot=tmpfs: read-only overlay from the next boot) ====="
     cat /boot/firmware/cmdline.txt 2>/dev/null || true
     echo
@@ -144,9 +157,23 @@ if [ -f /opt/videoloop/IMAGE-VERSION ]; then
   cat /opt/videoloop/IMAGE-VERSION || true
 fi
 
+# The commit the image was built from, so the log ties this card to its exact source. Information only.
+image_commit="$(grep -m1 '^commit: ' /opt/videoloop/image-manifest.txt 2>/dev/null || true)"
+echo "Image manifest ${image_commit:-commit: (no /opt/videoloop/image-manifest.txt in this image)}"
+
 # Always overwrite: these settings belong to this card (the image only carries defaults).
 install -m 0644 "$HERE/appsettings.json" /opt/videoloop/appsettings.json
 install -m 0644 "$HERE/asound.conf" /etc/asound.conf
+
+# The imager's record of how this card was written (imager version, image, video, settings without secrets).
+# Copied onto the root file system now, before the read-only overlay is switched on, so it survives in the
+# image's lower layer; the copy on the boot partition stays for reading on a PC.
+if [ -f "$HERE/provenance.json" ]; then
+  install -m 0644 "$HERE/provenance.json" /opt/videoloop/provenance.json
+  echo "Card provenance: copied to /opt/videoloop/provenance.json"
+else
+  echo "Card provenance: none ($HERE/provenance.json is missing; written by an older imager?)"
+fi
 
 # Tell the viewer roughly how much is being copied, since a large clip takes a while on an SD card.
 # Information only: if stat fails the size is just left out.

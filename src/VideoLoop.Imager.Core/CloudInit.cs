@@ -23,6 +23,9 @@ public static class CloudInit
     /// <summary>The folder on the boot partition that carries the player files (see BootPartition).</summary>
     public const string PayloadFolder = "videoloop";
 
+    /// <summary>Where deploy/build-image.sh installs the first-boot script inside the Video Loop image.</summary>
+    public const string BakedFirstBootScript = "/opt/videoloop/firstboot.sh";
+
     public static string UserData(ImagerSettings s, CardAnswers a)
     {
         var y = new StringBuilder();
@@ -75,12 +78,21 @@ public static class CloudInit
             y.AppendLine("  - unattended-upgrades");
         }
 
-        // runcmd runs once, as root, at the end of the first boot. The image already holds mpv, the host and the
-        // service; the script copies in the video and this card's settings, then the video starts and starts
-        // again at every boot.
+        // runcmd runs once, as root, at the end of the first boot. The image already holds mpv, the host, the
+        // service and the first-boot script itself (baked in by deploy/build-image.sh, so the card runs the script
+        // recorded in the image's manifest, not a copy from this PC). The script copies in the video and this
+        // card's settings from the payload folder, then the video starts and starts again at every boot.
+        //
+        // An image built before the script was baked in has no /opt/videoloop/firstboot.sh. Rather than fail
+        // silently inside cloud-init, say so on the screen and in firstboot-log.txt on the boot partition, the
+        // same places firstboot.sh reports its own failures.
         var folder = $"{BootMount}/{PayloadFolder}";
+        var command =
+            $"if [ -f {BakedFirstBootScript} ]; then exec bash {BakedFirstBootScript} {folder}; fi; " +
+            $"echo 'Video Loop first boot: FAILED - this image has no {BakedFirstBootScript}; write the card with a newer Video Loop image.' " +
+            $"| tee {folder}/firstboot-log.txt /dev/tty1; exit 1";
         y.AppendLine("runcmd:");
-        y.AppendLine($"  - [ bash, {folder}/firstboot.sh ]");
+        y.AppendLine($"  - [ bash, -c, {Quote(command)} ]");
         return y.ToString();
     }
 

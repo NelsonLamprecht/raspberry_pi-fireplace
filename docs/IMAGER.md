@@ -24,19 +24,66 @@ Writing a whole disk needs administrator rights.
 
 `dotnet publish src/VideoLoop.Imager -c Release -r win-x64` (or `osx-arm64`, `linux-x64`) makes a single program to keep or share.
 
-Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json`). Useful options: `--video clip.mp4`, `--os-image <path|url>` (write this `.img` or `.img.xz` instead of the newest release image), `--list` (show the disks and why any are refused), `--config other.json`. It asks for passwords each time and never saves them.
+Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json`). Options:
+
+| Option | What it does |
+| --- | --- |
+| `--video clip.mp4` | Loop this video (overrides `VideoPath`) |
+| `--os-image <path\|url>` | Write this `.img` or `.img.xz` instead of a release image (overrides `ImagePath`) |
+| `--image-tag image-v1.2.0` | Write the image from exactly this release instead of the newest (overrides `ImageTag`; see [Pinning a release](#pinning-a-release)) |
+| `--config other.json` | Use this settings file. When given, it must exist: the imager stops rather than carry on with the defaults |
+| `--list` | Show the disks and why any are refused |
+| `--help` | Show the options |
+
+Anything else on the command line is an error, and a key in `imager.json` that is not a setting (a typo, or wrong capitalisation: names are case-sensitive) is reported as a warning, so a mistake never silently writes cards with a default you did not choose. The first line of output is the imager's version and the commit it was built from. It asks for passwords each time and never saves them.
 
 ## What it does
 
-1. **Gets the image.** It asks GitHub for the newest published release in `ImageRepository` that has a `videoloop-*.img.xz` and its `.sha256` (drafts and prereleases are skipped), downloads the image and checks it against the `.sha256`. The download is cached, so the next card does not download again. With `--os-image` (or `ImagePath`) it writes that local file or URL instead; it is checked against `<image>.sha256` when one sits next to it, and otherwise written with a warning.
-2. **Writes the card** and reads it back to check every byte (this can be switched off to save time). On the way, the boot partition is made bigger when the video would not fit on the stock one (about 512 MB).
-3. **Sets up the first boot** on the card's boot partition. Only this card's own files are added; the player and mpv are already in the image.
-   - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes).
-   - `videoloop/`: `firstboot.sh`, the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, and `asound.conf` for that HDMI port. `firstboot.sh` installs nothing: it copies these into place, switches the player on, deletes `video.mkv` from the boot partition, then switches on the [read-only overlay](#read-only-overlay) and restarts the Pi once. On a card written with a stock Raspberry Pi OS image it stops with a clear message, because the player is not there.
+1. **Gets the image.** It asks GitHub for the newest published release in `ImageRepository` that has a `videoloop-*.img.xz` and its `.sha256` (drafts and prereleases are skipped), or for the release named by `ImageTag`, downloads the image and checks it against the `.sha256`. The download is cached in `out/cache` in the repository (`CacheFolder`; never in your user profile), so the next card does not download again. It also reads the image's `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)), which gives the image's uncompressed size and SHA-256. With `--os-image` (or `ImagePath`) it writes that local file or URL instead; it is checked against `<image>.sha256` and read with `<image>.manifest.txt` when they sit next to it, and otherwise written with a warning.
+2. **Writes the card** and reads it back to check every byte (this can be switched off to save time). On the way, the boot partition is made bigger when the video would not fit on the stock one (about 512 MB). With the manifest, a card that is too small is refused before anything is written, and the decompressed image is checked against the published uncompressed SHA-256 (images released before manifests existed skip both checks, with a warning).
+3. **Sets up the first boot** on the card's boot partition. Only this card's own files are added; the player, mpv and the first-boot script are already in the image.
+   - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes). `user-data` runs the image's own `/opt/videoloop/firstboot.sh`, never a script from your PC.
+   - `videoloop/`: the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, `asound.conf` for that HDMI port, and `provenance.json`, the record of how this card was written. `firstboot.sh` installs nothing: it copies these into place, switches the player on, deletes `video.mkv` from the boot partition, then switches on the [read-only overlay](#read-only-overlay) and restarts the Pi once. On a card written with a stock Raspberry Pi OS image, or with a Video Loop image older than the baked-in first-boot script, it stops with a clear message.
    - `config.txt` and `cmdline.txt`: quiet boot and Bluetooth off, if chosen.
    - `videoloop/no-overlay.txt`, only when `ReadOnlyOverlay` is false: tells `firstboot.sh` to leave the root file system writable.
 
-On the Pi, the first boot's log is in `/var/log/videoloop-firstboot.log`, and a copy is left on the boot partition as `videoloop/firstboot-log.txt`, so it can be read on a PC.
+4. **Keeps a record** of the card on your PC as `out/cards/<UTC time>-<hostname>.json` in the repository (`out/` is ignored by git), the same JSON as the card's `provenance.json`. Run with `sudo` on macOS or Linux, these files belong to root.
+
+On the Pi, the first boot's log is in `/var/log/videoloop-firstboot.log`, and a copy is left on the boot partition as `videoloop/firstboot-log.txt`, so it can be read on a PC. It starts with the image's manifest (commit and base image) and the card's `provenance.json`.
+
+## Pinning a release
+
+By default every run takes the newest release, so if a release is published halfway through a batch, the later cards get a different image. To make a batch identical, set `ImageTag` in `imager.json` (or pass `--image-tag`) to the release's tag, for example `"ImageTag": "image-v1.2.0"`. Then:
+
+- exactly that release's image is written, every time, until you change the setting;
+- a prerelease can be pinned too (useful to test an `-rc` on a few cards); unpinned runs never pick one;
+- if no release has that tag, or it has no image with a `.sha256`, the imager stops before touching a card.
+
+`ImageTag` and `ImagePath` (`--os-image`) cannot both be set. The releases are listed on the repository's GitHub page under **Releases**.
+
+## Provenance: tracing a card
+
+Every card can be traced to the exact commit, image, package set, video and settings it was made from. Four records, all plain text:
+
+| Record | Where | What it says |
+| --- | --- | --- |
+| Image manifest | `<image>.manifest.txt` on the GitHub release, and `/opt/videoloop/image-manifest.txt` inside the image | The git commit the image was built from (`-dirty` if the tree had uncommitted changes), `ci` or `local` build and a link to the Actions run, build time, the Raspberry Pi OS base image's URL and SHA-256, the SHA-256 of each Video Loop file copied in (host program, first-boot script, service), and every installed package with its version. The release copy also has the image's uncompressed size and SHA-256. |
+| Card provenance | `videoloop/provenance.json` on the boot partition, `/opt/videoloop/provenance.json` on the Pi, and `out/cards/<UTC time>-<hostname>.json` on the PC that wrote it | The imager's version and commit, when the card was written (UTC), the release tag, download URL and SHA-256s of the image and the commit it was built from, the video's file name, size and SHA-256, which checks ran, and every imager setting. Secrets are never in it: the Wi-Fi password, the login password and the SSH keys are only marked `set` or `not set`. Paths on your PC (the cache folder, SSH key paths, folders) are left out. |
+| First-boot log | `videoloop/firstboot-log.txt` on the boot partition, `/var/log/videoloop-firstboot.log` on the Pi | The manifest's commit line, the card provenance and what the first boot did |
+| Player start record | `journalctl -u videoloop` on the Pi | At every start: the host's version and commit, the image's commit, the player settings, and the video's size and SHA-256 |
+
+**Reading a card on a PC:** open `videoloop/provenance.json` on the boot partition. `image.releaseTag` names the release, `image.sha256` matches that release's `.sha256`, and `image.buildCommit` is the commit to look at (`git show <commit>`).
+
+**On the Pi** (over SSH):
+
+```bash
+cat /opt/videoloop/provenance.json                      # how this card was written
+sed '/^\[packages\]$/q' /opt/videoloop/image-manifest.txt  # what the image was built from
+sed '1,/^\[packages\]$/d' /opt/videoloop/image-manifest.txt  # every package and version
+journalctl -u videoloop -b | grep -E 'Video Loop host|Video /'  # what is running and playing now
+```
+
+To check that the video on the Pi is still the one that was written, compare `sha256sum /opt/videoloop/video.mkv` with `video.sha256` in the provenance.
 
 ## Read-only overlay
 
@@ -70,9 +117,9 @@ Changes made while the overlay is on are lost at the next restart, and copying a
 
 ## Building the image
 
-The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which runs `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the current Raspberry Pi OS Lite (64-bit), installs mpv, alsa-utils, overlayroot (for the [read-only overlay](#read-only-overlay)) and `VideoLoopHost`, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256`.
+The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which first runs the tests, then `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the current Raspberry Pi OS Lite (64-bit), installs mpv, alsa-utils, overlayroot (for the [read-only overlay](#read-only-overlay)), `VideoLoopHost` and the first-boot script, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256` and `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)).
 
-- **A release:** push a tag `image-vX.Y.Z` (for example `git tag image-v1.0.0 && git push origin image-v1.0.0`). The workflow attaches the image and its `.sha256` to a GitHub release with that tag, and the imager picks it up from then on. A tag containing `-` (for example `image-v1.0.0-rc1`) becomes a prerelease, which the imager ignores, so it is a safe way to test.
+- **A release:** merge the change into `main`, then push a tag `image-vX.Y.Z` on a commit that is on `main` (for example `git tag image-v1.0.0 origin/main && git push origin image-v1.0.0`). The workflow attaches the image, its `.sha256` and its `.manifest.txt` to a GitHub release with that tag, and the imager picks it up from then on (or pin it with `ImageTag`). A tag containing `-` (for example `image-v1.0.0-rc1`) becomes a prerelease, which the imager ignores unless pinned, so it is a safe way to test. The release is refused when the tag's commit is not on `main`, and when the release already has files: a published image is never replaced. To publish again on purpose, delete the release on GitHub (cards already written still name the old SHA-256 in their provenance) or, better, tag a new version.
 - **A test build:** run the workflow by hand (Actions > image > Run workflow). The image is kept as a build artifact for 7 days instead of a release; download it and pass it with `--os-image`. The Run workflow button only appears once `image.yml` is on the default branch (`main`).
 - **On your own machine:** on arm64 Linux, or on x86-64 Linux with `qemu-user-static` (binfmt for aarch64) set up:
 
@@ -81,7 +128,11 @@ The image is built by the GitHub Actions workflow `.github/workflows/image.yml`,
   sudo deploy/build-image.sh --host artifacts/pi --out out --version 1.0.0-local
   ```
 
-  It also needs `curl`, `jq`, `xz`, `sfdisk`, `e2fsck` and `resize2fs`. `--base-image <file.img.xz>` starts from a Raspberry Pi OS image you already have; `--help` lists the options.
+  It also needs `curl`, `jq`, `xz`, `sfdisk`, `e2fsck` and `resize2fs`. `--base-image <file.img.xz>` starts from a Raspberry Pi OS image you already have; `--help` lists the options. A local build records `builder: local` and the commit from `git` in its manifest, with `-dirty` added when there are uncommitted changes, so it is never mistaken for a release.
+
+### Who can publish an image
+
+The GitHub release is what the imager trusts, so control who can create `image-v*` tags. On GitHub: **Settings > Rules > Rulesets > New ruleset > New tag ruleset**. Name it (for example "image tags"), set **Enforcement status** to Active, add the target **Include by pattern** `image-v*`, tick **Restrict creations**, **Restrict updates** and **Restrict deletions**, and under **Bypass list** add **Repository admin**. Then only admins can create a release tag, and nobody can move or delete one to swap the image behind it. Together with the workflow's checks (tests pass, the commit is on `main`, an existing release is never overwritten), every release image comes from reviewed code on `main`.
 
 ## Safety
 
@@ -106,7 +157,9 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | --- | --- | --- |
 | `VideoPath` | `video.mkv` | The video to loop |
 | `ImagePath` | empty | A local `.img`/`.img.xz` or an http(s) URL to write instead of the newest release image (`--os-image` sets it) |
-| `ImageRepository` | `NelsonLamprecht/raspberry_pi-fireplace` | The GitHub repository (`owner/name`) whose releases hold the image |
+| `ImageRepository` | `NelsonLamprecht/videoloop-raspberrypi` | The GitHub repository (`owner/name`) whose releases hold the image |
+| `ImageTag` | empty | Pin one release by its tag (for example `image-v1.2.0`) so a batch of cards is identical; empty = the newest release (`--image-tag` sets it; see [Pinning a release](#pinning-a-release)) |
+| `CacheFolder` | `out/cache` | Where downloaded images are kept. A relative path is taken from the repository root (the folder holding `VideoLoop.slnx`), so the cache sits next to `out/cards` and is ignored by git; delete it to free the space |
 | `VerifyAfterWrite` | true | Read the card back after writing |
 | `HostnamePattern` | `videoloop-{rand}` | `{rand}` = 4 random letters/digits, `{n}` = card counter |
 | `UserName` | `pi` | The log-in account |

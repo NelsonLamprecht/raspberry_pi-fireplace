@@ -7,14 +7,20 @@ namespace VideoLoop.Imager;
 /// <summary>What we know about the OS image to write.</summary>
 /// <param name="Name">Display name, for example the release title "Video Loop 1.2.0".</param>
 /// <param name="CompressedPath">The .img.xz on disk (or a plain .img).</param>
-/// <param name="ExtractSize">Size of the uncompressed image in bytes, when known (0 = unknown).</param>
+/// <param name="ExtractSize">
+/// Size of the uncompressed image in bytes, from the image's manifest (0 = unknown, for an image published
+/// without one). Lets the imager refuse a card that is too small before writing anything.
+/// </param>
 /// <param name="ExtractSha256">
-/// SHA-256 of the uncompressed image, checked while writing when known. Now always null: the release's .sha256
-/// covers the compressed file, which is checked before writing, and the card read-back check still runs.
+/// SHA-256 of the uncompressed image, from the image's manifest, or null when there is none. Checked against the
+/// bytes actually decompressed while writing, on top of the .sha256 check of the compressed file.
 /// </param>
 /// <param name="ReleaseDate">Release date as published, for display.</param>
 /// <param name="InitFormat">How the image configures itself on first boot. "cloudinit-rpi" for Trixie.</param>
 /// <param name="DownloadUrl">Where the image was downloaded from, or null for a local file.</param>
+/// <param name="ReleaseTag">The GitHub release tag the image came from, or null when it did not come from a release.</param>
+/// <param name="CompressedSha256">SHA-256 of the file as written from (the .img.xz, or a plain .img).</param>
+/// <param name="ImageCommit">The git commit the image was built from, from its manifest, or null.</param>
 public sealed record OsImageInfo(
     string Name,
     string CompressedPath,
@@ -22,12 +28,17 @@ public sealed record OsImageInfo(
     string? ExtractSha256,
     string ReleaseDate,
     string InitFormat,
-    string? DownloadUrl = null);
+    string? DownloadUrl = null,
+    string? ReleaseTag = null,
+    string? CompressedSha256 = null,
+    string? ImageCommit = null);
 
 /// <summary>
 /// Finds the image to write: by default the newest prebuilt Video Loop image (Raspberry Pi OS Trixie with mpv and
-/// the player already installed) attached to this repository's GitHub releases, downloaded once into the cache
-/// and checked against the .sha256 published next to it. A local file or any http(s) URL can be given instead.
+/// the player already installed) attached to this repository's GitHub releases, or the release pinned with
+/// ImageTag, downloaded once into the cache and checked against the .sha256 published next to it. A local file or
+/// any http(s) URL can be given instead. The "&lt;image&gt;.manifest.txt" published with the image, when there is
+/// one, supplies the uncompressed size and SHA-256 and the commit the image was built from.
 /// </summary>
 public static class OsImage
 {
@@ -43,6 +54,13 @@ public static class OsImage
     public static async Task<OsImageInfo> GetAsync(ImagerSettings settings, CancellationToken cancel)
     {
         var configured = settings.ImagePath.Trim();
+        var tag = settings.ImageTag.Trim();
+        if (configured.Length > 0 && tag.Length > 0)
+        {
+            // Both name an image; guessing which one was meant would write a card nobody chose.
+            throw new ArgumentException("ImagePath (--os-image) and ImageTag (--image-tag) both name an image. Use one of them.");
+        }
+
         using var http = new HttpClient { Timeout = TimeSpan.FromHours(2) };
 
         // GitHub's API refuses requests without a User-Agent.
@@ -50,7 +68,7 @@ public static class OsImage
 
         if (IsHttpUrl(configured))
         {
-            return await FromUrlAsync(http, configured, settings.CacheFolder, cancel);
+            return await FromUrlAsync(http, configured, CacheFolderOf(settings), cancel);
         }
 
         if (configured.Length > 0)
@@ -79,25 +97,42 @@ public static class OsImage
             throw new FileNotFoundException($"Image not found: {local}");
         }
 
+        var fileName = Path.GetFileName(local);
         var checksumFile = local + ".sha256";
+        string sha;
         if (File.Exists(checksumFile))
         {
-            var expected = ReleaseImage.ParseSha256File(await File.ReadAllTextAsync(checksumFile, cancel), Path.GetFileName(local));
-            await VerifyAsync(local, expected, deleteOnMismatch: false, cancel);
-            Report.Message($"Checked {Path.GetFileName(local)} against {Path.GetFileName(checksumFile)}.");
+            var expected = ReleaseImage.ParseSha256File(await File.ReadAllTextAsync(checksumFile, cancel), fileName);
+            sha = await VerifyAsync(local, expected, deleteOnMismatch: false, cancel);
+            Report.Message($"Checked {fileName} against {Path.GetFileName(checksumFile)}.");
         }
         else
         {
             Report.Warning($"No {Path.GetFileName(checksumFile)} next to the image, so it cannot be checked before writing.");
+
+            // Still recorded in each card's provenance.json, so the card can be traced to these exact bytes.
+            sha = await Sha256OfFileAsync(local, cancel);
         }
 
-        return new OsImageInfo(Path.GetFileName(local), local, 0, null, "local file", CloudInitFormat);
+        var manifestFile = local + ".manifest.txt";
+        var manifest = File.Exists(manifestFile) ? ReadManifest(await File.ReadAllTextAsync(manifestFile, cancel), fileName, sha) : null;
+        return WithManifest(new OsImageInfo(fileName, local, 0, null, "local file", CloudInitFormat, CompressedSha256: sha), manifest);
     }
 
     /// <summary>
     /// Any http(s) address. Downloaded into the cache under the name at the end of the URL, then checked against
     /// "&lt;url&gt;.sha256" when the server has one.
     /// </summary>
+    /// <summary>
+    /// The full path of the download cache: <see cref="ImagerSettings.CacheFolder"/> as given when it is absolute,
+    /// otherwise taken from the repository root (out/cache by default), so the cache never lands in the user
+    /// profile or wherever the program happened to be started from.
+    /// </summary>
+    private static string CacheFolderOf(ImagerSettings settings)
+    {
+        return Path.GetFullPath(settings.CacheFolder, ImagerJob.FindRepositoryRoot());
+    }
+
     private static async Task<OsImageInfo> FromUrlAsync(HttpClient http, string url, string cacheFolder, CancellationToken cancel)
     {
         var fileName = Path.GetFileName(new Uri(url).LocalPath);
@@ -110,46 +145,67 @@ public static class OsImage
         var path = Path.Combine(cacheFolder, fileName);
         await DownloadAsync(http, url, path, 0, cancel);
 
-        using (var response = await http.GetAsync(url + ".sha256", cancel))
+        string sha;
+        var checksum = await GetOptionalStringAsync(http, url + ".sha256", cancel);
+        if (checksum is null)
         {
-            if (response.StatusCode == HttpStatusCode.NotFound)
-            {
-                Report.Warning($"There is no {fileName}.sha256 on the server, so the download cannot be checked.");
-            }
-            else
-            {
-                response.EnsureSuccessStatusCode();
-                var expected = ReleaseImage.ParseSha256File(await response.Content.ReadAsStringAsync(cancel), fileName);
-                await VerifyAsync(path, expected, deleteOnMismatch: true, cancel);
-                Report.Message($"Checked {fileName} against {fileName}.sha256.");
-            }
+            Report.Warning($"There is no {fileName}.sha256 on the server, so the download cannot be checked.");
+
+            // Still recorded in each card's provenance.json, so the card can be traced to these exact bytes.
+            sha = await Sha256OfFileAsync(path, cancel);
+        }
+        else
+        {
+            var expected = ReleaseImage.ParseSha256File(checksum, fileName);
+            sha = await VerifyAsync(path, expected, deleteOnMismatch: true, cancel);
+            Report.Message($"Checked {fileName} against {fileName}.sha256.");
         }
 
-        return new OsImageInfo(fileName, path, 0, null, "downloaded", CloudInitFormat, url);
+        var manifestText = await GetOptionalStringAsync(http, url + ".manifest.txt", cancel);
+        var manifest = manifestText is null ? null : ReadManifest(manifestText, fileName, sha);
+        return WithManifest(new OsImageInfo(fileName, path, 0, null, "downloaded", CloudInitFormat, url, CompressedSha256: sha), manifest);
+    }
+
+    /// <summary>The text at <paramref name="url"/>, or null when the server says it does not exist (404).</summary>
+    private static async Task<string?> GetOptionalStringAsync(HttpClient http, string url, CancellationToken cancel)
+    {
+        using var response = await http.GetAsync(url, cancel);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(cancel);
     }
 
     /// <summary>
-    /// The newest videoloop-*.img.xz published in the repository's GitHub releases. Kept in the cache, so a
-    /// second card (or a second run) does not download it again as long as it still matches the .sha256.
+    /// The newest videoloop-*.img.xz published in the repository's GitHub releases, or the one in the release
+    /// pinned with ImageTag. Kept in the cache, so a second card (or a second run) does not download it again as
+    /// long as it still matches the .sha256.
     /// </summary>
     private static async Task<OsImageInfo> FromReleasesAsync(HttpClient http, ImagerSettings settings, CancellationToken cancel)
     {
         var repository = settings.ImageRepository.Trim();
-        Report.Message($"Looking up the newest Video Loop image in {repository}...");
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, ReleaseImage.ReleasesUrl(repository));
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
-        request.Headers.Add("X-GitHub-Api-Version", GitHubApiVersion);
-        string json;
-        using (var response = await http.SendAsync(request, cancel))
+        var tag = settings.ImageTag.Trim();
+        ReleaseChoice choice;
+        if (tag.Length > 0)
         {
-            response.EnsureSuccessStatusCode();
-            json = await response.Content.ReadAsStringAsync(cancel);
+            Report.Message($"Looking up the Video Loop image in release {tag} of {repository} (pinned with ImageTag)...");
+            var json = await GetGitHubJsonAsync(http, ReleaseImage.ReleaseByTagUrl(repository, tag), cancel)
+                ?? throw new InvalidOperationException($"There is no release tagged '{tag}' in {repository}. Check ImageTag (or --image-tag) against the repository's releases.");
+            choice = ReleaseImage.SelectTagged(json, tag)
+                ?? throw new InvalidOperationException($"The release '{tag}' in {repository} has no videoloop-*.img.xz with a .sha256.");
         }
-
-        var choice = ReleaseImage.SelectNewest(json)
-            ?? throw new InvalidOperationException(
-                $"No published release in {repository} has a videoloop-*.img.xz with a .sha256. Run the 'image' workflow (push a tag image-vX.Y.Z) or pass --os-image.");
+        else
+        {
+            Report.Message($"Looking up the newest Video Loop image in {repository}...");
+            var json = await GetGitHubJsonAsync(http, ReleaseImage.ReleasesUrl(repository), cancel)
+                ?? throw new InvalidOperationException($"GitHub does not know the repository {repository}. Check ImageRepository.");
+            choice = ReleaseImage.SelectNewest(json)
+                ?? throw new InvalidOperationException(
+                    $"No published release in {repository} has a videoloop-*.img.xz with a .sha256. Run the 'image' workflow (push a tag image-vX.Y.Z) or pass --os-image.");
+        }
 
         // The asset name becomes a file name in the cache, so it must not be able to point anywhere else.
         var fileName = choice.Image.Name;
@@ -160,8 +216,9 @@ public static class OsImage
 
         var expected = ReleaseImage.ParseSha256File(await http.GetStringAsync(choice.Checksum.DownloadUrl, cancel), fileName);
 
-        Directory.CreateDirectory(settings.CacheFolder);
-        var path = Path.Combine(settings.CacheFolder, fileName);
+        var cacheFolder = CacheFolderOf(settings);
+        Directory.CreateDirectory(cacheFolder);
+        var path = Path.Combine(cacheFolder, fileName);
         if (File.Exists(path) && new FileInfo(path).Length == choice.Image.Size && await Sha256OfFileAsync(path, cancel) == expected)
         {
             Report.Message($"Using the cached {fileName}.");
@@ -178,20 +235,75 @@ public static class OsImage
             await VerifyAsync(path, expected, deleteOnMismatch: true, cancel);
         }
 
+        ImageManifest? manifest = null;
+        if (choice.Manifest is null)
+        {
+            Report.Warning($"Release {choice.Tag} has no {fileName}.manifest.txt (it was built before manifests were published), so the card size is only checked while writing and the decompressed image is not checked against a published SHA-256.");
+        }
+        else
+        {
+            manifest = ReadManifest(await http.GetStringAsync(choice.Manifest.DownloadUrl, cancel), fileName, expected);
+        }
+
         var name = string.IsNullOrWhiteSpace(choice.Title) ? choice.Tag : choice.Title;
-        return new OsImageInfo(name, path, 0, null, choice.PublishedAt.ToString("yyyy-MM-dd"), CloudInitFormat, choice.Image.DownloadUrl);
+        var info = new OsImageInfo(name, path, 0, null, choice.PublishedAt.ToString("yyyy-MM-dd"), CloudInitFormat, choice.Image.DownloadUrl, choice.Tag, expected);
+        return WithManifest(info, manifest);
     }
 
     /// <summary>
-    /// Throws when the file's SHA-256 is not <paramref name="expected"/>. A damaged download is deleted so the
-    /// next run fetches it again; a local file the user pointed at is never deleted.
+    /// GETs a GitHub API address and returns the JSON, or null when GitHub answers 404 (no such repository or
+    /// release). Any other failure throws.
     /// </summary>
-    private static async Task VerifyAsync(string path, string expected, bool deleteOnMismatch, CancellationToken cancel)
+    private static async Task<string?> GetGitHubJsonAsync(HttpClient http, string url, CancellationToken cancel)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        request.Headers.Add("X-GitHub-Api-Version", GitHubApiVersion);
+        using var response = await http.SendAsync(request, cancel);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(cancel);
+    }
+
+    /// <summary>Parses a manifest and checks that it describes this image file.</summary>
+    private static ImageManifest ReadManifest(string text, string imageFileName, string compressedSha256)
+    {
+        var manifest = ImageManifest.Parse(text);
+        manifest.CheckDescribes(imageFileName, compressedSha256);
+        Report.Message($"Image manifest: built from commit {manifest.Commit ?? "(not recorded)"}.");
+        return manifest;
+    }
+
+    /// <summary>Fills in what the manifest knows (uncompressed size and SHA-256, build commit).</summary>
+    public static OsImageInfo WithManifest(OsImageInfo info, ImageManifest? manifest)
+    {
+        if (manifest is null)
+        {
+            return info;
+        }
+
+        return info with
+        {
+            ExtractSize = manifest.UncompressedSize,
+            ExtractSha256 = manifest.UncompressedSha256,
+            ImageCommit = manifest.Commit,
+        };
+    }
+
+    /// <summary>
+    /// Throws when the file's SHA-256 is not <paramref name="expected"/>, and returns it when it is. A damaged
+    /// download is deleted so the next run fetches it again; a local file the user pointed at is never deleted.
+    /// </summary>
+    private static async Task<string> VerifyAsync(string path, string expected, bool deleteOnMismatch, CancellationToken cancel)
     {
         Report.Message($"Checking the SHA-256 of {Path.GetFileName(path)}...");
         if (await Sha256OfFileAsync(path, cancel) == expected)
         {
-            return;
+            return expected;
         }
 
         if (deleteOnMismatch)

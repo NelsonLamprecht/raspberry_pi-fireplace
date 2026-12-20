@@ -18,6 +18,9 @@ public static class BootPartition
     /// </summary>
     public const string NoOverlayFile = "no-overlay.txt";
 
+    /// <summary>The card's provenance record in the "videoloop" folder (see <see cref="Provenance"/>).</summary>
+    public const string ProvenanceFile = "provenance.json";
+
     /// <summary>Text files the Pi reads must have Linux line endings, or bash and systemd choke on the "\r".</summary>
     private static readonly string[] TextExtensions = [".sh", ".service", ".conf", ".json", ".txt"];
 
@@ -166,6 +169,17 @@ public static class BootPartition
         WriteText(cmdlinePath, line + "\n");
     }
 
+    /// <summary>
+    /// Writes the card's provenance record to videoloop/provenance.json. firstboot.sh copies it to
+    /// /opt/videoloop/provenance.json; this copy stays on the boot partition so it can be read on a PC.
+    /// </summary>
+    public static void WriteProvenance(string root, string json)
+    {
+        var folder = Path.Combine(root, CloudInit.PayloadFolder);
+        Directory.CreateDirectory(folder);
+        WriteText(Path.Combine(folder, ProvenanceFile), json);
+    }
+
     private static void CopyFile(string source, string target)
     {
         if (TextExtensions.Contains(Path.GetExtension(source), StringComparer.OrdinalIgnoreCase))
@@ -186,7 +200,7 @@ public static class BootPartition
 }
 
 /// <summary>The files that go into the "videoloop" folder on the boot partition.</summary>
-/// <param name="Files">Source file and the name it gets on the card: the first-boot script and the video.</param>
+/// <param name="Files">Source file and the name it gets on the card: the video.</param>
 /// <param name="HostAppSettings">The host's appsettings.json (src/VideoLoop.Host) the card's copy is based on.</param>
 public sealed record Payload(IReadOnlyList<(string Source, string Name)> Files, string HostAppSettings)
 {

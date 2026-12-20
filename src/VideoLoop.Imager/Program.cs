@@ -6,8 +6,15 @@ using VideoLoop.Imager;
 //   videoloop-imager --video clip.mp4        loop this video (overrides VideoPath in the settings)
 //   videoloop-imager --os-image <path|url>   write this .img/.img.xz (a local file or an http(s) URL) instead
 //                                            of the newest Video Loop image from the GitHub releases
+//   videoloop-imager --image-tag image-v1.2.0  write the image from exactly this release (overrides ImageTag)
 //   videoloop-imager --list                  only show the disks and whether each may be written
-//   videoloop-imager --config other.json     use a different settings file (default: imager.json)
+//   videoloop-imager --config other.json     use a different settings file (default: imager.json; when given,
+//                                            it must exist)
+//   videoloop-imager --help                  show the options
+//
+// Any other argument is an error, so a mistyped option never silently writes cards with the defaults.
+// Every card gets a provenance record (imager version, image, video, settings without secrets) on its boot
+// partition and in out/cards in the repository.
 //
 // The image (Raspberry Pi OS with mpv and the player preinstalled) is downloaded from this repository's GitHub
 // releases and cached; only the per-card files are added to each card. Before the first run: copy
@@ -41,22 +48,52 @@ catch (Exception e)
 
 static async Task<int> RunAsync(string[] args, CancellationToken cancel)
 {
-    var settings = LoadSettings(ArgValue(args, "--config") ?? "imager.json");
-    var video = ArgValue(args, "--video");
-    if (video is not null)
+    ImagerArguments options;
+    try
     {
-        settings.VideoPath = Path.GetFullPath(video);
+        options = ImagerArguments.Parse(args);
+    }
+    catch (ArgumentException e)
+    {
+        Console.Error.WriteLine($"Error: {e.Message}");
+        Console.Error.WriteLine();
+        Console.Error.WriteLine(ImagerArguments.Usage);
+        return 1;
     }
 
-    var osImage = ArgValue(args, "--os-image");
-    if (osImage is not null)
+    if (options.Help)
+    {
+        Console.WriteLine(ImagerArguments.Usage);
+        return 0;
+    }
+
+    // Which build is running goes first in the output, so a pasted log always says which imager made the cards.
+    Console.WriteLine($"Video Loop imager {Provenance.ImagerVersion().Informational}");
+
+    var settings = LoadSettings(options.ConfigPath);
+    if (settings is null)
+    {
+        return 1;
+    }
+
+    if (options.Video is not null)
+    {
+        settings.VideoPath = Path.GetFullPath(options.Video);
+    }
+
+    if (options.OsImage is not null)
     {
         // A URL is used as given; a file path is made absolute against the folder the imager was started in.
-        settings.ImagePath = OsImage.IsHttpUrl(osImage) ? osImage : Path.GetFullPath(osImage);
+        settings.ImagePath = OsImage.IsHttpUrl(options.OsImage) ? options.OsImage : Path.GetFullPath(options.OsImage);
+    }
+
+    if (options.ImageTag is not null)
+    {
+        settings.ImageTag = options.ImageTag;
     }
 
     var platform = DiskPlatform.Current;
-    if (args.Contains("--list"))
+    if (options.List)
     {
         ShowDisks(platform.List(settings));
         return 0;
@@ -103,12 +140,22 @@ static async Task<int> RunAsync(string[] args, CancellationToken cancel)
     return 0;
 }
 
-static ImagerSettings LoadSettings(string configPath)
+// Null (after printing why) when --config named a file that does not exist.
+static ImagerSettings? LoadSettings(string? explicitPath)
 {
+    var configPath = explicitPath ?? "imager.json";
+
     // Look in the current folder, then next to the program.
     var found = new[] { Path.GetFullPath(configPath), Path.Combine(AppContext.BaseDirectory, configPath) }.FirstOrDefault(File.Exists);
     if (found is null)
     {
+        if (explicitPath is not null)
+        {
+            // Asked for by name: carrying on with the defaults would write cards nobody configured.
+            Console.Error.WriteLine($"Error: the settings file given with --config was not found: {Path.GetFullPath(configPath)}");
+            return null;
+        }
+
         Console.WriteLine($"No {configPath} found; using the defaults (see imager.example.json).");
         return new ImagerSettings();
     }
@@ -262,10 +309,4 @@ static bool AskYesNo(string question, bool defaultYes)
     Console.Write($"{question} [{(defaultYes ? "Y/n" : "y/N")}]: ");
     var answer = Console.ReadLine()?.Trim().ToLowerInvariant();
     return string.IsNullOrEmpty(answer) ? defaultYes : answer.StartsWith('y');
-}
-
-static string? ArgValue(string[] args, string name)
-{
-    var i = Array.IndexOf(args, name);
-    return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
 }
