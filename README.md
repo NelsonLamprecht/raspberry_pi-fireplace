@@ -70,6 +70,10 @@ Then pass it to the imager with `--video .\out\loop.mkv` (or set `VideoPath` in 
 | `docs/VIDEO.md` | The setup guide |
 | `docs/IMAGER.md` | The imager guide |
 
+## Licenses
+
+Video Loop's own code is under the [MIT license](LICENSE). The SD card image also contains open-source software under other licenses, including GPL and LGPL (the Linux kernel, mpv, FFmpeg and more), plus Raspberry Pi's redistributable firmware: see **[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)**. Every image release carries the complete corresponding source code as `videoloop-<version>-sources.tar.part-*` files on the same GitHub release (collected by `deploy/collect-sources.sh`), and [docs/SOURCE-OFFER.md](docs/SOURCE-OFFER.md) has the written offer that goes with it.
+
 ## Status
 
 The tool was built and tested on a PC with sample clips (the loop point and the sound level were checked). It has not been run on real Raspberry Pi hardware yet, so treat the first boot as a test; see the troubleshooting section of the guide.
