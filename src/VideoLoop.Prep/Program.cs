@@ -271,7 +271,7 @@ internal static class Program
         }
 
         long size = new FileInfo(o.Out).Length; // shown in MiB (1048576 = 1024 x 1024)
-        Console.WriteLine($"Done: {Path.GetFullPath(o.Out)}  ({size / 1048576.0:F0} MB, {outSeconds:F1} s, loops seamlessly)");
+        Console.WriteLine($"Done: {Path.GetFullPath(o.Out)}  ({size / 1048576.0:F0} MiB, {outSeconds:F1} s, loops seamlessly)");
 
         // <out>.json records how the file was made (see PrepRecord); the video is done, so failure is only a warning.
         try
