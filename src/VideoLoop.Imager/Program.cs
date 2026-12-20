@@ -1,24 +1,8 @@
 using VideoLoop.Imager;
 
-// The command-line Video Loop imager. Run as administrator on Windows, or with sudo on macOS and Linux:
-//
-//   videoloop-imager                         write cards, asking which disk and which hostname for each
-//   videoloop-imager --video clip.mp4        loop this video (overrides VideoPath in the settings)
-//   videoloop-imager --os-image <path|url>   write this .img/.img.xz (a local file or an http(s) URL) instead
-//                                            of the newest Video Loop image from the GitHub releases
-//   videoloop-imager --image-tag image-v1.2.0  write the image from exactly this release (overrides ImageTag)
-//   videoloop-imager --list                  only show the disks and whether each may be written
-//   videoloop-imager --config other.json     use a different settings file (default: imager.json; when given,
-//                                            it must exist)
-//   videoloop-imager --help                  show the options
-//
-// Any other argument is an error, so a mistyped option never silently writes cards with the defaults.
-// Every card gets a provenance record (imager version, image, video, settings without secrets) on its boot
-// partition and in out/cards in the repository.
-//
-// The image (Raspberry Pi OS with mpv and the player preinstalled) is downloaded from this repository's GitHub
-// releases and cached; only the per-card files are added to each card. Before the first run: copy
-// imager.example.json to imager.json and fill in your Wi-Fi name, country and time zone.
+// The command-line Video Loop imager. Run as administrator on Windows, or with sudo on macOS and Linux.
+// Options: see ImagerArguments.Usage. Settings: imager.json (copy imager.example.json).
+// Exit codes: 0 done, 1 error, 2 stopped with Ctrl+C.
 
 using var cancel = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
@@ -91,6 +75,8 @@ static async Task<int> RunAsync(string[] args, CancellationToken cancel)
     {
         settings.ImageTag = options.ImageTag;
     }
+
+    settings.AllowUnverifiedImage = options.AllowUnverified;
 
     var platform = DiskPlatform.Current;
     if (options.List)
@@ -290,7 +276,7 @@ static string ReadSecret(string prompt)
             if (text.Length > 0)
             {
                 text.Length--;
-                Console.Write("\b \b");
+                Console.Write("\b \b"); // back, overwrite the * with a space, back again
             }
 
             continue;

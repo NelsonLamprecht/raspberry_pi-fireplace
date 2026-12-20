@@ -20,6 +20,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- Lets the tests reach the internal disk rules and the Linux sysfs reader without making them public. -->
+    <InternalsVisibleTo Include="VideoLoop.Imager.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Windows only (WMI): which disks are removable, their sizes, and which drive letters live on them. -->
     <PackageReference Include="System.Management" Version="$(ManagementVersion)" />
     <!-- Reads the compressed .img.xz image while writing it (.NET has no xz). -->

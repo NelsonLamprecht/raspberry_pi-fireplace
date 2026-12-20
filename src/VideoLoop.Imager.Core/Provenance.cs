@@ -29,9 +29,8 @@ public sealed record VideoFile(string Path, string FileName, long SizeBytes, str
 ///   - videoloop/provenance.json on the card's boot partition (firstboot.sh copies it to
 ///     /opt/videoloop/provenance.json before the read-only overlay is switched on), and
 ///   - out/cards/&lt;UTC time&gt;-&lt;hostname&gt;.json in the repository on this PC (out/ is ignored by git).
-/// Secrets never go in: the Wi-Fi password (and the key derived from it), the login password (and its hash) and the
-/// SSH keys are only recorded as "set" or "not set". Paths on this PC are left out too (the cache folder, the SSH
-/// key file paths, the folders the video and a local image are in), because they often contain the user's name.
+/// Secrets (Wi-Fi key, password hash, SSH keys) are only recorded as "set" or "not set"; local paths are left out
+/// or cut to file names because they often contain the user's name.
 /// </summary>
 public static class Provenance
 {
@@ -111,6 +110,8 @@ public static class Provenance
             },
             ["checks"] = new JsonObject
             {
+                ["imageSha256Checked"] = image.Sha256Verified,
+                ["unverifiedImageAllowed"] = settings.AllowUnverifiedImage,
                 ["imageMatchedPublishedSha256"] = checks.ImageMatchedPublishedSha256,
                 ["cardReadBackMatched"] = checks.CardReadBackMatched,
                 ["bootPartitionAddedBytes"] = checks.BootPartitionAddedBytes,

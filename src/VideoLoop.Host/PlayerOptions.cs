@@ -85,4 +85,17 @@ internal sealed class PlayerOptions
     /// to the first value instead of continuing to grow.
     /// </summary>
     public double StableAfterSeconds { get; set; } = 60;
+
+    // ---------------------------------------------------------------- event log
+
+    /// <summary>
+    /// The power-cut-proof event log (see EventLog), on the boot partition so a PC can read it. Empty = off.
+    /// systemd opens this exact path (OpenFile= in videoloop.service); any other must be writable by videoloop.
+    /// </summary>
+    public string EventsLogPath { get; set; } = "/boot/firmware/videoloop/events.log";
+
+    /// <summary>
+    /// Rotate events.log to events.log.1 past this size. 256 KiB is several thousand lines, months of normal running.
+    /// </summary>
+    public long EventsLogMaxBytes { get; set; } = 256 * 1024;
 }

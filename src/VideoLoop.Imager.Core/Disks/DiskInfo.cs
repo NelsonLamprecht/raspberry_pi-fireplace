@@ -7,13 +7,18 @@ namespace VideoLoop.Imager;
 /// <param name="Bus">How it is attached: USB, SD, SCSI, ...</param>
 /// <param name="Mounts">Where its volumes are mounted now: drive letters on Windows, folders elsewhere.</param>
 /// <param name="RefusedBecause">Null when it may be written, otherwise why it may not.</param>
+/// <param name="Serial">
+/// A stable identifier of the device (serial number or similar; what each platform can see differs, see its
+/// List), compared again just before erasing so a swapped card is not written. Empty when the platform has none.
+/// </param>
 public sealed record DiskInfo(
     string Id,
     string Model,
     long SizeBytes,
     string Bus,
     IReadOnlyList<string> Mounts,
-    string? RefusedBecause)
+    string? RefusedBecause,
+    string Serial = "")
 {
     public bool CanWrite => RefusedBecause is null;
 

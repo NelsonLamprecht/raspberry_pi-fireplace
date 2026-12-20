@@ -1,9 +1,8 @@
 namespace VideoLoop.Imager;
 
 /// <summary>
-/// The imager's command line. Anything it does not recognise is an error rather than being ignored: a mistyped
-/// option ("--os-imgae") that was silently skipped would write cards with an image or video the user did not
-/// ask for, and every card is meant to be traceable to exactly what was chosen.
+/// The imager's command line. Unknown arguments are errors: a silently skipped typo ("--os-imgae") would write
+/// cards with an image or video nobody chose.
 /// </summary>
 public sealed class ImagerArguments
 {
@@ -12,7 +11,9 @@ public sealed class ImagerArguments
         Usage: videoloop-imager [options]
 
           --video <file>         loop this video (overrides VideoPath in the settings)
-          --os-image <path|url>  write this .img/.img.xz (a local file or an http(s) URL) instead of a release image
+          --os-image <path|url>  write this .img/.img.xz (a local file or an https:// URL) instead of a release image;
+                                 it must have a <image>.sha256 next to it
+          --allow-unverified     write an --os-image that has no .sha256 (recorded in each card's provenance.json)
           --image-tag <tag>      write the image from this exact GitHub release, for example image-v1.2.0
                                  (overrides ImageTag in the settings; default: the newest release)
           --config <file>        use this settings file (default: imager.json; it must exist when given)
@@ -31,6 +32,9 @@ public sealed class ImagerArguments
 
     /// <summary>The release tag named with --image-tag, or null.</summary>
     public string? ImageTag { get; private set; }
+
+    /// <summary>--allow-unverified: write an --os-image without a .sha256 to check it against.</summary>
+    public bool AllowUnverified { get; private set; }
 
     /// <summary>--list: show the disks and stop.</summary>
     public bool List { get; private set; }
@@ -65,6 +69,10 @@ public sealed class ImagerArguments
 
                 case "--help":
                     result.Help = true;
+                    break;
+
+                case "--allow-unverified":
+                    result.AllowUnverified = true;
                     break;
 
                 case "--config":

@@ -18,11 +18,39 @@ internal sealed class MpvSupervisor : BackgroundService
 {
     private readonly ILogger<MpvSupervisor> _log;
     private readonly PlayerOptions _o;
+    private readonly EventLog _events;
 
-    public MpvSupervisor(ILogger<MpvSupervisor> log, IOptions<PlayerOptions> options)
+    public MpvSupervisor(ILogger<MpvSupervisor> log, IOptions<PlayerOptions> options, EventLog events)
     {
         _log = log;
         _o = options.Value;
+        _events = events;
+    }
+
+    /// <summary>Caps 2^failures so it cannot overflow; 2^16 x any sane first delay already exceeds any sane max.</summary>
+    private const int MaxBackoffExponent = 16;
+
+    /// <summary>How often to poll while waiting for mpv to start playing (twice a second).</summary>
+    private static readonly TimeSpan StartupPollInterval = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>
+    /// Positions closer than this (seconds) count as "not moving"; far below one frame, so only float noise is ignored.
+    /// </summary>
+    private const double FrozenPositionTolerance = 0.001;
+
+    /// <summary>Time to deliver the quit command over the socket.</summary>
+    private static readonly TimeSpan QuitSendTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>Time for mpv to exit after a quit or a kill.</summary>
+    private static readonly TimeSpan ExitWaitTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// Exponential backoff: the wait before restart number <paramref name="failures"/>+1 in a row is
+    /// first * 2^failures seconds, never more than <paramref name="max"/> (1, 2, 4, 8 ... 60 s with the defaults).
+    /// </summary>
+    internal static double RestartDelay(double first, double max, int failures)
+    {
+        return Math.Min(first * Math.Pow(2, Math.Min(failures, MaxBackoffExponent)), max);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -30,6 +58,7 @@ internal sealed class MpvSupervisor : BackgroundService
         int failures = 0;   // restarts in a row without a stable run in between; sets the waiting time
         int restarts = 0;   // total restarts since the host started, for the log
 
+        _events.Write("host-started", $"version={StartupReport.HostVersion()}");
         while (!stop.IsCancellationRequested)
         {
             var started = Stopwatch.StartNew();
@@ -58,12 +87,12 @@ internal sealed class MpvSupervisor : BackgroundService
                 failures = 0;
             }
 
-            // Exponential backoff: delay = first * 2^failures, never more than the maximum.
-            // (The exponent is capped at 16 only so the arithmetic cannot overflow.)
-            double delay = Math.Min(_o.RestartDelaySeconds * Math.Pow(2, Math.Min(failures, 16)), _o.MaxRestartDelaySeconds);
+            double delay = RestartDelay(_o.RestartDelaySeconds, _o.MaxRestartDelaySeconds, failures);
             failures++;
             restarts++;
             _log.LogWarning("Player stopped after {Ran:F0} s: {Reason}. Restart #{Count} in {Delay:0.#} s.", started.Elapsed.TotalSeconds, reason, restarts, delay);
+            _events.Write("player-stopped", string.Create(CultureInfo.InvariantCulture,
+                $"ran={started.Elapsed.TotalSeconds:F0}s restart={restarts} in={delay:0.#}s reason={reason}"));
 
             try
             {
@@ -76,6 +105,7 @@ internal sealed class MpvSupervisor : BackgroundService
         }
 
         _log.LogInformation("Supervisor stopped.");
+        _events.Write("host-stopping");
     }
 
     /// <summary>
@@ -107,6 +137,12 @@ internal sealed class MpvSupervisor : BackgroundService
             psi.ArgumentList.Add(arg);
         }
 
+        // systemd's description of the files it opened for this host (see EventLog) is meant for the host only.
+        foreach (string name in new[] { "LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES" })
+        {
+            psi.Environment.Remove(name);
+        }
+
         using var mpv = new Process { StartInfo = psi, EnableRaisingEvents = true };
         mpv.OutputDataReceived += (_, e) =>
         {
@@ -127,6 +163,7 @@ internal sealed class MpvSupervisor : BackgroundService
         mpv.BeginOutputReadLine();
         mpv.BeginErrorReadLine();
         _log.LogInformation("Started mpv (process {Pid}) playing {Video}.", mpv.Id, _o.VideoPath);
+        _events.Write("mpv-started", $"pid={mpv.Id}");
 
         // Watch it on a separate task, and also wait for it to end by itself. Whichever finishes first decides.
         using var watchCts = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -255,7 +292,7 @@ internal sealed class MpvSupervisor : BackgroundService
                 return $"mpv did not start playing within {_o.StartupGraceSeconds:0.#} s";
             }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(500), cancel);   // poll twice a second while starting
+            await Task.Delay(StartupPollInterval, cancel);
             lastPosition = await TryReadPositionAsync(replyTimeout, cancel);
         }
 
@@ -273,9 +310,9 @@ internal sealed class MpvSupervisor : BackgroundService
             {
                 problem = "no answer from mpv";
             }
-            else if (Math.Abs(position.Value - lastPosition!.Value) < 0.001)
+            else if (Math.Abs(position.Value - lastPosition!.Value) < FrozenPositionTolerance)
             {
-                // Same position as last time. After 5 s of playback that means it is frozen (or paused by something).
+                // Same position a whole check interval later: frozen (or paused by something).
                 problem = "playback is not moving";
             }
             else
@@ -337,8 +374,8 @@ internal sealed class MpvSupervisor : BackgroundService
         {
             try
             {
-                await MpvIpc.QuitAsync(_o.SocketPath, TimeSpan.FromSeconds(2));   // 2 s to deliver the request
-                if (await WaitForExitAsync(mpv, TimeSpan.FromSeconds(5)))        // 5 s for mpv to finish quitting
+                await MpvIpc.QuitAsync(_o.SocketPath, QuitSendTimeout);
+                if (await WaitForExitAsync(mpv, ExitWaitTimeout))
                 {
                     return;
                 }
@@ -358,7 +395,7 @@ internal sealed class MpvSupervisor : BackgroundService
             // it exited between our check and the kill
         }
 
-        await WaitForExitAsync(mpv, TimeSpan.FromSeconds(5));
+        await WaitForExitAsync(mpv, ExitWaitTimeout);
     }
 
     private static async Task<bool> WaitForExitAsync(Process p, TimeSpan timeout)

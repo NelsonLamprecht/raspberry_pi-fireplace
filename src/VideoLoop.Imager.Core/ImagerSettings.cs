@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace VideoLoop.Imager;
 
@@ -12,10 +14,18 @@ public sealed class ImagerSettings
     // ---------------------------------------------------------------- OS image
 
     /// <summary>
-    /// The image to write: a local .img/.img.xz path or an http(s) URL; empty = newest videoloop image from
+    /// The image to write: a local .img/.img.xz path or an https:// URL; empty = newest videoloop image from
     /// <see cref="ImageRepository"/>'s GitHub releases (cached, and checked against the .sha256 published with it).
+    /// A local file or URL must have a "&lt;image&gt;.sha256" next to it unless <see cref="AllowUnverifiedImage"/>.
     /// </summary>
     public string ImagePath { get; set; } = "";
+
+    /// <summary>
+    /// Write an <see cref="ImagePath"/> image with no "&lt;image&gt;.sha256". Only --allow-unverified sets it, never
+    /// imager.json, so skipping the check is a per-run choice. Recorded in each card's provenance.json.
+    /// </summary>
+    [JsonIgnore]
+    public bool AllowUnverifiedImage { get; set; } = false;
 
     /// <summary>
     /// The GitHub repository ("owner/name") whose releases hold the prebuilt Video Loop image (Raspberry Pi OS with
@@ -24,20 +34,14 @@ public sealed class ImagerSettings
     public string ImageRepository { get; set; } = ReleaseImage.DefaultRepository;
 
     /// <summary>
-    /// Pin one release of <see cref="ImageRepository"/> by its git tag (for example "image-v1.2.0"), so every card
-    /// in a batch gets exactly the same image even if a newer release is published meanwhile. Empty = the newest
-    /// published release. A pinned tag may be a prerelease (useful for testing an rc); it is an error if no
-    /// release has that tag or the release has no image with a .sha256. Cannot be combined with
-    /// <see cref="ImagePath"/>. The --image-tag option sets it.
+    /// Pin one release of <see cref="ImageRepository"/> by tag (e.g. "image-v1.2.0") so a whole batch gets the same
+    /// image. Empty = newest published release. May be a prerelease. Not combinable with <see cref="ImagePath"/>.
     /// </summary>
     public string ImageTag { get; set; } = "";
 
     /// <summary>
-    /// Where downloaded images are kept, so a second card does not download again. A relative path is taken from
-    /// the repository root (the folder holding VideoLoop.slnx, found the same way as for <see cref="VideoPath"/>
-    /// and the out/cards records; the current folder outside the repository). The default keeps the cache in
-    /// out/cache next to out/cards, which git ignores, and never in the user profile, so everything the imager
-    /// writes on this PC stays in one place that is easy to find, inspect and delete.
+    /// Where downloaded images are kept. Relative paths start at the repository root, so by default everything the
+    /// imager writes on this PC stays under the git-ignored out/ folder.
     /// </summary>
     public string CacheFolder { get; set; } = Path.Combine("out", "cache");
 
@@ -115,14 +119,15 @@ public sealed class ImagerSettings
 
     // ---------------------------------------------------------------- system
 
-    /// <summary>Install unattended-upgrades so security fixes install by themselves.</summary>
+    /// <summary>
+    /// Install unattended-upgrades. Needs network and <see cref="ReadOnlyOverlay"/> false (with the overlay, updates
+    /// go to RAM and are lost at each restart); the combination is refused by <see cref="Check"/>.
+    /// </summary>
     public bool AutoUpdates { get; set; } = false;
 
     /// <summary>
-    /// After a successful first boot, switch on Raspberry Pi OS's read-only overlay file system: the root file
-    /// system is mounted read-only and all writes go to RAM and are lost at power-off, which protects the SD
-    /// card from wear and from corruption when the power is pulled. The boot partition stays writable. False
-    /// writes videoloop/no-overlay.txt, which tells firstboot.sh to leave the root file system writable.
+    /// After first boot, switch on the read-only overlay: root writes go to RAM, protecting the card from wear and
+    /// power-cut corruption. The boot partition stays writable. False writes videoloop/no-overlay.txt for firstboot.sh.
     /// </summary>
     public bool ReadOnlyOverlay { get; set; } = true;
 
@@ -138,6 +143,24 @@ public sealed class ImagerSettings
     /// </summary>
     public int MaxDiskSizeGb { get; set; } = 64;
 
+    // ---------------------------------------------------------------- checking
+
+    /// <summary>
+    /// Throws <see cref="InvalidOperationException"/> for settings that contradict each other, before anything is
+    /// downloaded or written.
+    /// </summary>
+    public void Check()
+    {
+        if (AutoUpdates && ReadOnlyOverlay)
+        {
+            throw new InvalidOperationException(
+                "AutoUpdates is true but so is ReadOnlyOverlay. Automatic updates need network, and with the read-only " +
+                "overlay every update is written to RAM and lost at the next restart, so none would ever be kept. " +
+                "Set AutoUpdates to false (the default), or set ReadOnlyOverlay to false to keep the root file system " +
+                "writable and let updates stay.");
+        }
+    }
+
     // ---------------------------------------------------------------- loading and saving
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -148,10 +171,8 @@ public sealed class ImagerSettings
     };
 
     /// <summary>
-    /// Reads settings from a JSON file. A key that is not a setting is skipped with a warning: it is usually a
-    /// typo ("Volumne"), wrong capitalisation ("volume"; names are case-sensitive) or a setting from an older
-    /// version, and silently ignoring it would write cards with a default the user did not choose. Keys
-    /// starting with "//" are comments and are skipped without a warning.
+    /// Reads settings from a JSON file. Unknown keys (usually typos or wrong case) get a warning rather than being
+    /// silently ignored; keys starting with "//" are comments.
     /// </summary>
     public static ImagerSettings Load(string path)
     {
@@ -165,14 +186,14 @@ public sealed class ImagerSettings
     }
 
     /// <summary>
-    /// The top-level keys in <paramref name="json"/> that do not name a setting, in file order. Comment keys
-    /// (starting with "//") are left out. Compared case-sensitively, exactly as the JSON reader matches them.
+    /// Top-level keys that do not name a setting, in file order, compared case-sensitively like the JSON reader.
+    /// "//" comment keys are skipped; [JsonIgnore] properties count as unknown so they warn too.
     /// </summary>
     public static IReadOnlyList<string> UnknownKeys(string json)
     {
         var known = typeof(ImagerSettings)
-            .GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
-            .Where(p => p.CanWrite)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanWrite && p.GetCustomAttribute<JsonIgnoreAttribute>() is null)
             .Select(p => p.Name)
             .ToHashSet(StringComparer.Ordinal);
 

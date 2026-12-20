@@ -321,12 +321,14 @@ public class ExpandedImageTests
         rootSize = 1024;
         var image = new byte[(rootStart + rootSize) * Sector];
 
+        // MBR signature, then entries: 0x0C = FAT32 (LBA), 0x83 = Linux.
         image[510] = 0x55;
         image[511] = 0xAA;
         WriteEntry(image, 0, 0x0C, bootStart, bootSize);
         WriteEntry(image, 1, 0x83, rootStart, rootSize);
 
         // FAT32 boot sector: 512-byte sectors, 1 sector per cluster, 32 reserved, 2 FATs of 32 sectors each.
+        // Byte offsets are the BPB fields named in ExpandedImage (11 bytes/sector ... 82 type text).
         var b = bootStart * Sector;
         BitConverter.GetBytes((ushort)Sector).CopyTo(image, b + 11);
         image[b + 13] = 1;
@@ -350,12 +352,13 @@ public class ExpandedImageTests
 
         for (var i = 0; i < rootSize * Sector; i++)
         {
-            image[(rootStart * Sector) + i] = (byte)(i % 251);
+            image[(rootStart * Sector) + i] = (byte)(i % 251); // prime period, so no sector repeats another's bytes
         }
 
         return image;
     }
 
+    /// <summary>MBR entry at 446 + 16 x index: type at +4, first sector at +8, size at +12.</summary>
     private static void WriteEntry(byte[] image, int index, byte type, int start, int size)
     {
         var at = 446 + (16 * index);

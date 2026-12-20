@@ -14,6 +14,12 @@
 #   - The build job runs with a read-only token; only the small release job, which runs no build code, can write.
 #   - Every image is published with <image>.manifest.txt: commit, base image, package list, uncompressed size and
 #     SHA-256 (see deploy/build-image.sh).
+#   - The release job attests the image and manifest, so "gh attestation verify <file> --repo <owner>/<repo>"
+#     proves this workflow built them (see docs/IMAGER.md).
+#   - The base Raspberry Pi OS image is the one pinned in deploy/base-image.env (URL and SHA-256), not whatever
+#     is current on the day of the build.
+#   - Every action is pinned to a full commit SHA (a tag can be moved; a commit cannot), with the version in a
+#     comment. Dependabot (.github/dependabot.yml) proposes updates to the pins.
 #
 # Licenses: the image contains GPL and LGPL software (the Linux kernel, mpv, FFmpeg and more), so every release
 # also carries the corresponding source code. The "sources" job runs deploy/collect-sources.sh on the image's
@@ -40,13 +46,14 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04-arm
+    # apt in the chroot, initramfs rebuilds and xz of a multi-GB image take most of an hour.
     timeout-minutes: 90
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       # fetch-depth 0: the whole history, so the main-branch check below can see main. The token is not kept
       # in the checkout (persist-credentials: false): nothing in this job pushes.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -60,7 +67,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           global-json-file: global.json
 
@@ -83,7 +90,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             VERSION="${GITHUB_REF_NAME#image-v}"
           else
-            VERSION="dev-${GITHUB_SHA::7}"
+            VERSION="dev-${GITHUB_SHA::7}" # first 7 hex digits, git's usual short commit
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
@@ -99,7 +106,7 @@ jobs:
 
       # Manual runs keep the image as a build artifact only; tag runs hand it to the release job this way.
       - name: Upload the image
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: videoloop-image-${{ env.VERSION }}
           path: |
@@ -115,7 +122,7 @@ jobs:
       # The image's source list (every installed package and the source package it was built from), for the
       # sources job. A separate small artifact, so that job need not download the whole image.
       - name: Upload the source list
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: videoloop-sources-list-${{ env.VERSION }}
           path: out/videoloop-*.img.xz.sources.txt
@@ -133,11 +140,11 @@ jobs:
     # versions) the slower snapshot.debian.org.
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: videoloop-sources-list-${{ needs.build.outputs.version }}
           path: out
@@ -160,7 +167,7 @@ jobs:
       # failed. The parts are uploaded uncompressed (the tarballs inside are already compressed).
       - name: Upload the sources
         if: success() || failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: videoloop-sources-${{ needs.build.outputs.version }}
           path: |
@@ -178,11 +185,14 @@ jobs:
     needs: [build, sources]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    # The only job that may write: it creates the release and attaches the files.
+    # The only job that may write. id-token: the OIDC token proving this workflow's identity to GitHub's signing
+    # service; attestations: store the signed result on the repository.
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -194,16 +204,28 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: videoloop-image-${{ needs.build.outputs.version }}
           path: out
 
       # Into its own folder: the sources artifact also holds sources/<version>/*.txt, which are not release files.
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: videoloop-sources-${{ needs.build.outputs.version }}
           path: out-sources
+
+      # Records, signed by GitHub, that these exact files (by SHA-256) were built by this workflow run from this
+      # repository and commit. Verify a download with: gh attestation verify <file> --repo <owner>/<repo>
+      # The source parts themselves are not attested: SHA256SUMS pins each part, so attesting it covers them.
+      - name: Attest the image, its manifest and the source checksums
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            out/videoloop-*.img.xz
+            out/videoloop-*.img.xz.manifest.txt
+            out-sources/videoloop-${{ needs.build.outputs.version }}-sources.SHA256SUMS
+            out-sources/videoloop-*.img.xz.sources.txt
 
       - name: Publish the release
         env:
@@ -239,11 +261,10 @@ jobs:
             prerelease=(--prerelease)
           fi
           title="Video Loop image $VERSION"
-          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card. The image contains GPL and LGPL software; its complete corresponding source code is attached as videoloop-$VERSION-sources.tar.part-* (join with: cat videoloop-$VERSION-sources.tar.part-* | tar -xf -; check against videoloop-$VERSION-sources.SHA256SUMS). See THIRD-PARTY-NOTICES.md and docs/SOURCE-OFFER.md in the repository."
+          notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file, and that GitHub built it here with: gh attestation verify <file> --repo $GITHUB_REPOSITORY. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card. The image contains GPL and LGPL software; its complete corresponding source code is attached as videoloop-$VERSION-sources.tar.part-* (join with: cat videoloop-$VERSION-sources.tar.part-* | tar -xf -; check against videoloop-$VERSION-sources.SHA256SUMS). See THIRD-PARTY-NOTICES.md and docs/SOURCE-OFFER.md in the repository."
 
-          # A release for this tag may already exist, for example one created on GitHub's site before this build
-          # finished. Upload into it only while it has no files: a published image is never replaced (no
-          # --clobber), so the files behind a tag cannot change after cards were written from them.
+          # A release for this tag may already exist (created on the site). Upload only while it has no files: a
+          # published image is never replaced (no --clobber).
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             count="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
             if [ "$count" -ne 0 ]; then

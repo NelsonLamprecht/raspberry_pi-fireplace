@@ -24,6 +24,86 @@ public sealed class ExpandedImage : Stream
     /// <summary>Partitions start on whole MiB (2048 sectors), as the stock image's do.</summary>
     private const long AlignSectors = 2048;
 
+    // ----- MBR (master boot record, sector 0) layout -----
+
+    /// <summary>The four 16-byte partition entries start at byte 446 of the MBR (446 bytes of boot code come first).</summary>
+    private const int MbrPartitionTable = 446;
+
+    /// <summary>Each MBR partition entry is 16 bytes.</summary>
+    private const int MbrEntryBytes = 16;
+
+    /// <summary>Within an entry: byte 4 is the partition type, bytes 8-11 the first sector, bytes 12-15 the size in sectors.</summary>
+    private const int MbrEntryType = 4;
+
+    private const int MbrEntryStart = 8;
+
+    private const int MbrEntrySize = 12;
+
+    /// <summary>An MBR ends in the boot signature 0x55 0xAA at bytes 510 and 511; without it there is no partition table.</summary>
+    private const int MbrSignatureOffset = 510;
+
+    private const byte MbrSignature0 = 0x55;
+
+    private const byte MbrSignature1 = 0xAA;
+
+    /// <summary>MBR partition types for FAT32: 0x0B (CHS addressing) and 0x0C (LBA addressing); Raspberry Pi OS uses 0x0C.</summary>
+    private const byte MbrTypeFat32Chs = 0x0B;
+
+    private const byte MbrTypeFat32Lba = 0x0C;
+
+    // ----- FAT32 boot sector (first sector of the partition) layout, from Microsoft's FAT specification -----
+
+    /// <summary>Bytes per sector (2 bytes).</summary>
+    private const int BpbBytesPerSector = 11;
+
+    /// <summary>Sectors per cluster (1 byte).</summary>
+    private const int BpbSectorsPerCluster = 13;
+
+    /// <summary>Reserved sectors before the first FAT (2 bytes); holds the boot sector, FSInfo and the backup boot sector.</summary>
+    private const int BpbReservedSectors = 14;
+
+    /// <summary>Number of FAT copies (1 byte), normally 2.</summary>
+    private const int BpbFatCount = 16;
+
+    /// <summary>The FAT12/16 "sectors per FAT" field (2 bytes); always 0 on FAT32, which uses <see cref="BpbFatSize32"/>.</summary>
+    private const int BpbFatSize16 = 22;
+
+    /// <summary>Total sectors of the file system (4 bytes).</summary>
+    private const int BpbTotalSectors32 = 32;
+
+    /// <summary>Sectors per FAT on FAT32 (4 bytes).</summary>
+    private const int BpbFatSize32 = 36;
+
+    /// <summary>Sector number of the FSInfo sector within the reserved area (2 bytes).</summary>
+    private const int BpbFsInfoSector = 48;
+
+    /// <summary>Sector number of the backup boot sector within the reserved area (2 bytes), normally 6.</summary>
+    private const int BpbBackupBootSector = 50;
+
+    /// <summary>The file system type text, "FAT32   " (8 bytes; the first 5 are compared).</summary>
+    private const int BpbFileSystemType = 82;
+
+    /// <summary>A FAT32 FAT entry is 4 bytes, so one 512-byte sector of the FAT covers 128 clusters.</summary>
+    private const int Fat32EntryBytes = 4;
+
+    /// <summary>Cluster numbers 0 and 1 are reserved in every FAT; the data area starts at cluster 2.</summary>
+    private const int FatReservedClusters = 2;
+
+    // ----- FAT32 FSInfo sector layout -----
+
+    /// <summary>The FSInfo sector starts with the signature "RRaA" (0x41615252 read little-endian) at byte 0.</summary>
+    private const uint FsInfoLeadSignature = 0x41615252;
+
+    /// <summary>... and has "rrAa" (0x61417272) at byte 484.</summary>
+    private const int FsInfoStructSignatureOffset = 484;
+
+    private const uint FsInfoStructSignature = 0x61417272;
+
+    /// <summary>Bytes 488-491: the number of free clusters, or 0xFFFFFFFF for "unknown".</summary>
+    private const int FsInfoFreeCount = 488;
+
+    private const uint FsInfoUnknown = 0xFFFFFFFF;
+
     private readonly Stream _source;
     private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     private readonly List<Segment> _segments = [];
@@ -36,7 +116,7 @@ public sealed class ExpandedImage : Stream
         _source = source;
 
         var mbr = ReadHead(Sector);
-        if (mbr[510] != 0x55 || mbr[511] != 0xAA)
+        if (mbr[MbrSignatureOffset] != MbrSignature0 || mbr[MbrSignatureOffset + 1] != MbrSignature1)
         {
             PassThrough(mbr, "has no MBR partition table");
             return;
@@ -44,12 +124,13 @@ public sealed class ExpandedImage : Stream
 
         var boot = Entry(mbr, 0);
         var root = Entry(mbr, 1);
-        if (boot.Type is not (0x0B or 0x0C) || root.Size == 0 || boot.Start < 1 || boot.Start + boot.Size > root.Start)
+        if (boot.Type is not (MbrTypeFat32Chs or MbrTypeFat32Lba) || root.Size == 0 || boot.Start < 1 || boot.Start + boot.Size > root.Start)
         {
             PassThrough(mbr, "is not laid out as a FAT32 boot partition followed by the root partition");
             return;
         }
 
+        // New boot size in sectors: at least the wanted size, rounded up to a whole MiB (never smaller than now).
         var newSize = (Math.Max(boot.Size, wantedBootBytes / Sector) + AlignSectors - 1) / AlignSectors * AlignSectors;
         if (newSize <= boot.Size)
         {
@@ -59,18 +140,22 @@ public sealed class ExpandedImage : Stream
 
         var delta = newSize - boot.Size;
 
-        // The boot sector tells how the FAT32 file system is laid out.
+        // The boot sector tells how the FAT32 file system is laid out. Sector 0 (the MBR) is already read, so
+        // the bytes before the partition are sectors 1 .. boot.Start-1.
         var gap = (boot.Start - 1) * Sector;
         var before = ReadHead(gap);
         var bootSector = ReadHead(Sector);
-        var bytesPerSector = BinaryPrimitives.ReadUInt16LittleEndian(bootSector.AsSpan(11));
-        var perCluster = bootSector[13];
-        var reserved = BinaryPrimitives.ReadUInt16LittleEndian(bootSector.AsSpan(14));
-        var fats = bootSector[16];
-        var oldFatSize = BinaryPrimitives.ReadUInt32LittleEndian(bootSector.AsSpan(36));
+        var bytesPerSector = BinaryPrimitives.ReadUInt16LittleEndian(bootSector.AsSpan(BpbBytesPerSector));
+        var perCluster = bootSector[BpbSectorsPerCluster];
+        var reserved = BinaryPrimitives.ReadUInt16LittleEndian(bootSector.AsSpan(BpbReservedSectors));
+        var fats = bootSector[BpbFatCount];
+        var oldFatSize = BinaryPrimitives.ReadUInt32LittleEndian(bootSector.AsSpan(BpbFatSize32));
+
+        // Only the layout this code understands is changed: 512-byte sectors, at least the boot sector and FSInfo
+        // reserved (2 sectors), one or two FATs, a FAT32 size and the "FAT32" type text. Anything else passes through.
         var isFat32 = bytesPerSector == Sector && perCluster != 0 && reserved >= 2 && fats is 1 or 2 && oldFatSize != 0
-            && BinaryPrimitives.ReadUInt16LittleEndian(bootSector.AsSpan(22)) == 0
-            && System.Text.Encoding.ASCII.GetString(bootSector, 82, 5) == "FAT32";
+            && BinaryPrimitives.ReadUInt16LittleEndian(bootSector.AsSpan(BpbFatSize16)) == 0
+            && System.Text.Encoding.ASCII.GetString(bootSector, BpbFileSystemType, "FAT32".Length) == "FAT32";
         if (!isFat32)
         {
             // The bytes already read are part of the image: hand them on untouched.
@@ -91,8 +176,11 @@ public sealed class ExpandedImage : Stream
             ReadHead(fat.Length);
         }
 
-        // The new FAT must have an entry for every cluster of the bigger data area (plus the two reserved ones).
-        var newFatSize = ((newSize / perCluster) + 2 + (Sector / 4) - 1) / (Sector / 4);
+        // The new FAT must have an entry for every cluster of the bigger data area (plus the two reserved ones),
+        // rounded up to whole sectors of Sector / Fat32EntryBytes (128) entries each. Sizing it from the whole
+        // partition rather than the data area alone over-counts slightly, which only leaves a few unused entries.
+        var entriesPerSector = Sector / Fat32EntryBytes;
+        var newFatSize = ((newSize / perCluster) + FatReservedClusters + entriesPerSector - 1) / entriesPerSector;
         var newData = newSize - reserved - fats * newFatSize;
         var oldData = boot.Size - reserved - fats * oldFatSize;
         if (newData <= oldData)
@@ -101,10 +189,10 @@ public sealed class ExpandedImage : Stream
         }
 
         var newBootSector = reservedArea.AsSpan(0, Sector);
-        BinaryPrimitives.WriteUInt32LittleEndian(newBootSector[32..], checked((uint)newSize));
-        BinaryPrimitives.WriteUInt32LittleEndian(newBootSector[36..], checked((uint)newFatSize));
-        var fsInfo = BinaryPrimitives.ReadUInt16LittleEndian(newBootSector[48..]);
-        var backup = BinaryPrimitives.ReadUInt16LittleEndian(newBootSector[50..]);
+        BinaryPrimitives.WriteUInt32LittleEndian(newBootSector[BpbTotalSectors32..], checked((uint)newSize));
+        BinaryPrimitives.WriteUInt32LittleEndian(newBootSector[BpbFatSize32..], checked((uint)newFatSize));
+        var fsInfo = BinaryPrimitives.ReadUInt16LittleEndian(newBootSector[BpbFsInfoSector..]);
+        var backup = BinaryPrimitives.ReadUInt16LittleEndian(newBootSector[BpbBackupBootSector..]);
         if (backup > 0 && backup < reserved)
         {
             newBootSector.CopyTo(reservedArea.AsSpan(backup * Sector));
@@ -114,29 +202,35 @@ public sealed class ExpandedImage : Stream
         // Windows mounts a volume whose count is unknown it rewrites it, which would change the card right
         // after it was written and make the read-back check fail.
         var addedClusters = (uint)((newData / perCluster) - (oldData / perCluster));
+        // The backup boot sector is followed by a backup FSInfo sector, so both copies are updated.
         foreach (var sector in new[] { fsInfo, backup + 1 })
         {
             if (sector > 0 && sector < reserved)
             {
                 var info = reservedArea.AsSpan(sector * Sector, Sector);
-                if (BinaryPrimitives.ReadUInt32LittleEndian(info) == 0x41615252 && BinaryPrimitives.ReadUInt32LittleEndian(info[484..]) == 0x61417272)
+                if (BinaryPrimitives.ReadUInt32LittleEndian(info) == FsInfoLeadSignature
+                    && BinaryPrimitives.ReadUInt32LittleEndian(info[FsInfoStructSignatureOffset..]) == FsInfoStructSignature)
                 {
-                    var free = BinaryPrimitives.ReadUInt32LittleEndian(info[488..]);
-                    if (free != 0xFFFFFFFF)
+                    var free = BinaryPrimitives.ReadUInt32LittleEndian(info[FsInfoFreeCount..]);
+                    if (free != FsInfoUnknown)
                     {
-                        BinaryPrimitives.WriteUInt32LittleEndian(info[488..], free + addedClusters);
+                        BinaryPrimitives.WriteUInt32LittleEndian(info[FsInfoFreeCount..], free + addedClusters);
                     }
                 }
             }
         }
 
+        // The old FAT followed by zeros: a zero FAT32 entry means "free cluster".
         var newFat = new byte[newFatSize * Sector];
         fat.CopyTo(newFat, 0);
 
         // The new partition table: bigger boot partition, root partition moved up by the same amount.
-        BinaryPrimitives.WriteUInt32LittleEndian(mbr.AsSpan(446 + 12), checked((uint)newSize));
-        BinaryPrimitives.WriteUInt32LittleEndian(mbr.AsSpan(446 + 16 + 8), checked((uint)(root.Start + delta)));
+        // Entry 0 (boot) gets its new size; entry 1 (root) its new first sector.
+        BinaryPrimitives.WriteUInt32LittleEndian(mbr.AsSpan(MbrPartitionTable + MbrEntrySize), checked((uint)newSize));
+        BinaryPrimitives.WriteUInt32LittleEndian(mbr.AsSpan(MbrPartitionTable + MbrEntryBytes + MbrEntryStart), checked((uint)(root.Start + delta)));
 
+        // Output: MBR, pre-partition gap, reserved area, the grown FAT copies, the old data area, zeros for the new
+        // clusters, the original gap up to the root partition, then the rest of the image unchanged.
         _segments.Add(Segment.Memory(mbr));
         _segments.Add(Segment.Memory(before));
         _segments.Add(Segment.Memory(reservedArea));
@@ -276,8 +370,10 @@ public sealed class ExpandedImage : Stream
 
     private static (byte Type, long Start, long Size) Entry(byte[] mbr, int index)
     {
-        var at = 446 + (16 * index);
-        return (mbr[at + 4], BinaryPrimitives.ReadUInt32LittleEndian(mbr.AsSpan(at + 8)), BinaryPrimitives.ReadUInt32LittleEndian(mbr.AsSpan(at + 12)));
+        var at = MbrPartitionTable + (MbrEntryBytes * index);
+        return (mbr[at + MbrEntryType],
+            BinaryPrimitives.ReadUInt32LittleEndian(mbr.AsSpan(at + MbrEntryStart)),
+            BinaryPrimitives.ReadUInt32LittleEndian(mbr.AsSpan(at + MbrEntrySize)));
     }
 
     private enum Kind

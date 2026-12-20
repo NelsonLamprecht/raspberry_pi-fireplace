@@ -32,9 +32,7 @@ public static partial class ReleaseImage
     /// <summary>Where the images are published unless imager.json says otherwise.</summary>
     public const string DefaultRepository = "NelsonLamprecht/videoloop-raspberrypi";
 
-    /// <summary>
-    /// A SHA-256 is 256 bits, and each hex digit carries 4 bits, so it is written as 256 / 4 = 64 hex digits.
-    /// </summary>
+    /// <summary>256 bits / 4 bits per hex digit.</summary>
     private const int Sha256HexLength = 64;
 
     /// <summary>

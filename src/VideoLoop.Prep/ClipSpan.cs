@@ -18,18 +18,15 @@ namespace VideoLoop.Prep;
 internal readonly record struct ClipSpan(double Start, double? ReadSeconds, int Frames, bool Shortened)
 {
     /// <summary>
-    /// Frames kept back at the end of what is read: 2. The last frame or two of a file, or of a cut made with
-    /// <c>-t</c>, can be shorter than the others or missing after the frame-rate conversion, so they are never counted
-    /// on. The tool always did this for the whole clip ("floor(duration x fps) - 2"); with <c>--length</c> the same 2
-    /// frames are read on top instead, so the loop still gets exactly the asked length.
+    /// Frames kept back at the end of what is read: the last frame or two of a file or a <c>-t</c> cut can be short
+    /// or missing after frame-rate conversion. With <c>--length</c> they are read on top, so the loop keeps its length.
     /// </summary>
     public const int SpareFrames = 2;
 
     /// <summary>
     /// Chooses the span.
     ///
-    /// Without a length, everything from <paramref name="start"/> to the end is used, as the tool always did:
-    /// N = floor(available x fps) - 2.
+    /// Without a length, everything from <paramref name="start"/> to the end is used: N = floor(available x fps) - 2.
     ///
     /// With a length L, the loop must have round(L x fps) frames. The cross-fade blends the last F frames into the
     /// first F and then drops those first F, so the loop is N - F frames long; therefore N = round(L x fps) + F, and
@@ -70,9 +67,6 @@ internal readonly record struct ClipSpan(double Start, double? ReadSeconds, int 
         return new ClipSpan(start, null, allFrames, Shortened: false);
     }
 
-    /// <summary>
-    /// True if times on the "Using:" line need an hours part: when the source (or the start) is an hour or longer
-    /// (3600 seconds).
-    /// </summary>
-    public static bool HasHours(double start, double duration) => Math.Max(start, duration) >= 3600;
+    /// <summary>True if times on the "Using:" line need an hours part (source or start is an hour or longer).</summary>
+    public static bool HasHours(double start, double duration) => Math.Max(start, duration) >= 3600; // s per hour
 }

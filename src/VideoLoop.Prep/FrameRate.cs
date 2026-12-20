@@ -10,37 +10,28 @@ namespace VideoLoop.Prep;
 ///      portrait 1080x1920 counts as well), the source frame rate is kept, but never above 60 fps.
 ///   3. Bigger than 1080p (for example 4K), the source frame rate is kept, but never above 30 fps.
 ///
-/// Why: the Raspberry Pi 4 decodes H.264 1080p60 (its hardware decoder is rated for 1080p60, and the encode is
-/// tagged level 4.2, which is the H.264 level that covers 1080p at 60 fps), so a 60 fps clip of a fire can stay as
-/// smooth as it was filmed. Above 1080p the Pi has no H.264 headroom, so the old, conservative 30 fps cap stays.
+/// Why: the Pi 4's H.264 decoder is rated for 1080p60 (level 4.2), but has no headroom above 1080p.
 /// </summary>
 internal static class FrameRate
 {
-    /// <summary>
-    /// Long side of the largest "1080p" picture: 1920 pixels (full HD is 1920x1080). Up to this size 60 fps is allowed.
-    /// </summary>
+    /// <summary>Long side of the largest "1080p" picture (full HD is 1920x1080).</summary>
     public const int FullHdLongSide = 1920;
 
     /// <summary>Short side of the largest "1080p" picture: 1080 pixels.</summary>
     public const int FullHdShortSide = 1080;
 
     /// <summary>
-    /// Highest frame rate for 1080p and smaller: 60 fps. This is what the Pi 4's H.264 decoder is rated for and what
-    /// H.264 level 4.2 allows at 1920x1080 (level 4.2 permits 522,240 macroblocks per second; 1080p60 needs
-    /// 8,160 macroblocks per frame x 60 = 489,600).
+    /// Highest frame rate up to 1080p: what the Pi 4's H.264 decoder is rated for and H.264 level 4.2 allows
+    /// (522,240 macroblocks/s; 1080p60 needs 8,160 x 60 = 489,600).
     /// </summary>
     public const double MaxFpsUpTo1080p = 60.0;
 
-    /// <summary>
-    /// Highest frame rate above 1080p: 30 fps, the rule that applied to every size before 60 fps was allowed.
-    /// </summary>
+    /// <summary>Highest frame rate above 1080p.</summary>
     public const double MaxFpsAbove1080p = 30.0;
 
     /// <summary>
-    /// A source counts as "faster than the cap" only if it is more than half a frame per second above it. This keeps
-    /// rates that are nominally at the cap but measured as a hair above it (for example 60.0002 from a variable
-    /// frame rate phone clip) at their exact original rate, instead of resampling them to the cap for nothing.
-    /// NTSC rates such as 59.94 (60000/1001) and 29.97 are below the cap anyway and are always kept as they are.
+    /// fps above the cap that still counts as "at" the cap, so a measured 60.0002 from a variable-rate phone clip
+    /// keeps its exact rate instead of being resampled for nothing.
     /// </summary>
     private const double CapTolerance = 0.5;
 
@@ -77,7 +68,7 @@ internal static class FrameRate
     {
         if (requestedFps is double requested)
         {
-            return (requested, requested.ToString("0.######", CultureInfo.InvariantCulture));
+            return (requested, requested.ToString("0.######", CultureInfo.InvariantCulture)); // up to 6 decimals
         }
 
         double cap = MaxFps(width, height);

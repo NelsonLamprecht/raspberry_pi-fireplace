@@ -11,6 +11,7 @@
     <File Path=".gitattributes" />
     <File Path=".github/workflows/image.yml" />
     <File Path=".github/workflows/ci.yml" />
+    <File Path=".github/dependabot.yml" />
     <File Path="global.json" />
   </Folder>
   <Folder Name="/deploy/">
@@ -21,6 +22,10 @@
     <File Path="deploy/publish.sh" />
     <File Path="deploy/publish.ps1" />
     <File Path="deploy/build-image.sh" />
+    <File Path="deploy/base-image.env" />
+    <File Path="deploy/boot-status.sh" />
+    <File Path="deploy/videoloop-boot-status.service" />
+    <File Path="deploy/journald-videoloop.conf" />
   </Folder>
   <Project Path="src/VideoLoop.Host/VideoLoop.Host.csproj" />
   <Project Path="src/VideoLoop.Prep/VideoLoop.Prep.csproj" />
@@ -29,6 +34,7 @@
     <Project Path="src/VideoLoop.Imager/VideoLoop.Imager.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/VideoLoop.Host.Tests/VideoLoop.Host.Tests.csproj" />
     <Project Path="tests/VideoLoop.Imager.Tests/VideoLoop.Imager.Tests.csproj" />
     <Project Path="tests/VideoLoop.Prep.Tests/VideoLoop.Prep.Tests.csproj" />
   </Folder>

@@ -26,6 +26,7 @@ public sealed class ImagerJob(ImagerSettings settings)
     /// <summary>Checks the files and downloads (or finds) the OS image. Touches no disk.</summary>
     public async Task PrepareAsync(CancellationToken cancel)
     {
+        Settings.Check();
         Payload = BuildPayload();
         Video = await VideoFile.ReadAsync(Payload.Files.Single(f => f.Name == VideoNameOnCard).Source, cancel);
         Report.Message($"Video: {Video.FileName}, {Video.SizeBytes} bytes, SHA-256 {Video.Sha256}");
@@ -70,11 +71,10 @@ public sealed class ImagerJob(ImagerSettings settings)
             // The stock boot partition (about 512 MB) is too small for the video, so it is made bigger on the way.
             if (layout.AddedBytes > 0)
             {
-                Report.Message($"Enlarging the boot partition by {layout.AddedBytes / 1_048_576} MiB to fit the player files.");
+                Report.Message($"Enlarging the boot partition by {layout.AddedBytes / 1_048_576} MiB to fit the player files."); // 1024 x 1024
             }
 
-            // The uncompressed size comes from the image's manifest. Known, the check runs here, before a single
-            // byte goes to the card; unknown (an image published without a manifest, ExtractSize 0), the write
+            // Uncompressed size from the manifest: checked here before writing. Unknown (0, no manifest): the write
             // itself stops with "bigger than the card" when it runs out of room.
             var imageBytes = Image.ExtractSize == 0 ? 0 : Image.ExtractSize + layout.AddedBytes;
             if (imageBytes > disk.SizeBytes)
@@ -87,9 +87,8 @@ public sealed class ImagerJob(ImagerSettings settings)
             sourceSha = layout.SourceSha256;
         }
 
-        // The SHA-256 of the bytes that were actually decompressed (before the boot partition was enlarged),
-        // against the one in the image's manifest. The .sha256 check before writing covers the compressed file;
-        // this one also catches a fault in decompression. Skipped (and recorded as not checked) without a manifest.
+        // SHA-256 of the decompressed bytes (before enlarging) against the manifest: catches decompression faults
+        // the compressed-file .sha256 cannot. Skipped, and recorded as unchecked, without a manifest.
         bool? imageMatched = null;
         if (Image.ExtractSha256 is not null)
         {
@@ -184,12 +183,14 @@ public sealed class ImagerJob(ImagerSettings settings)
     public static string ExpandHostname(string pattern, int cardNumber)
     {
         const string alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+        const string rand = "{rand}";
+        const int randLength = 4; // 36^4 = ~1.7 million names: enough to avoid clashes on one network
         var result = pattern.Replace("{n}", cardNumber.ToString());
-        while (result.Contains("{rand}", StringComparison.Ordinal))
+        while (result.Contains(rand, StringComparison.Ordinal))
         {
-            var index = result.IndexOf("{rand}", StringComparison.Ordinal);
-            var random = System.Security.Cryptography.RandomNumberGenerator.GetString(alphabet, 4);
-            result = string.Concat(result.AsSpan(0, index), random, result.AsSpan(index + 6));
+            var index = result.IndexOf(rand, StringComparison.Ordinal);
+            var random = System.Security.Cryptography.RandomNumberGenerator.GetString(alphabet, randLength);
+            result = string.Concat(result.AsSpan(0, index), random, result.AsSpan(index + rand.Length));
         }
         return result;
     }

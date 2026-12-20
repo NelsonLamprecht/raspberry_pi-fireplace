@@ -36,7 +36,7 @@ public static class CloudInit
         y.AppendLine("manage_etc_hosts: true");
         y.AppendLine($"timezone: {Quote(s.Timezone)}");
         y.AppendLine("keyboard:");
-        y.AppendLine("  model: pc105");
+        y.AppendLine("  model: pc105"); // generic 105-key PC keyboard, the Raspberry Pi OS default
         y.AppendLine($"  layout: {Quote(s.KeyboardLayout)}");
 
         y.AppendLine("users:");
@@ -78,14 +78,9 @@ public static class CloudInit
             y.AppendLine("  - unattended-upgrades");
         }
 
-        // runcmd runs once, as root, at the end of the first boot. The image already holds mpv, the host, the
-        // service and the first-boot script itself (baked in by deploy/build-image.sh, so the card runs the script
-        // recorded in the image's manifest, not a copy from this PC). The script copies in the video and this
-        // card's settings from the payload folder, then the video starts and starts again at every boot.
-        //
-        // An image built before the script was baked in has no /opt/videoloop/firstboot.sh. Rather than fail
-        // silently inside cloud-init, say so on the screen and in firstboot-log.txt on the boot partition, the
-        // same places firstboot.sh reports its own failures.
+        // runcmd runs once, as root, at the end of the first boot: the image's baked-in firstboot.sh copies in the
+        // video and this card's settings from the payload folder. An older image without the script reports that
+        // on tty1 and in firstboot-log.txt (where firstboot.sh reports its own failures) instead of failing silently.
         var folder = $"{BootMount}/{PayloadFolder}";
         var command =
             $"if [ -f {BakedFirstBootScript} ]; then exec bash {BakedFirstBootScript} {folder}; fi; " +

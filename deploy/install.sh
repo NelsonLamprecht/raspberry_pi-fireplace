@@ -21,18 +21,14 @@ id videoloop >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin
 usermod -aG video,render,audio,input,tty videoloop
 
 install -d /opt/videoloop
-# The video is large (often close to 1 GB) and is read from the slow FAT boot partition on first boot, so
-# show dd's live byte count where someone can see it:
-#   - run by hand in a terminal: on that terminal (stderr);
-#   - first boot (no terminal): on the Pi's screen, VIDEOLOOP_TTY (default /dev/tty1), if it can be opened;
-#   - otherwise: no progress at all.
-# conv=fsync: dd only finishes once the data is really on the card. The copy goes to a temporary name and is
-# then renamed, so a running player never sees a half-written file (as with "install", which this replaces).
+# The video is large (often ~1 GB), so show dd's live byte count on the terminal ([ -t 2 ]: stderr is one), else
+# on VIDEOLOOP_TTY if it can be opened, else nowhere. bs=4M: large blocks; conv=fsync: done only once on the
+# card. Temporary name, then rename, so a running player never sees a half-written file.
 TTY="${VIDEOLOOP_TTY:-/dev/tty1}"
 VIDEO_TMP=/opt/videoloop/video.mkv.tmp
 if [ -t 2 ]; then
   dd if="$VIDEO" of="$VIDEO_TMP" bs=4M conv=fsync status=progress
-elif { : 2>/dev/null >> "$TTY"; } 2>/dev/null; then
+elif { : 2>/dev/null >> "$TTY"; } 2>/dev/null; then # can $TTY be opened for writing?
   # Progress and dd's own messages go to the screen only, so say in the log if it failed.
   dd if="$VIDEO" of="$VIDEO_TMP" bs=4M conv=fsync status=progress 2>>"$TTY" || { echo "ERROR: copying the video failed" >&2; exit 1; }
   printf '\n' 2>/dev/null >> "$TTY" || true

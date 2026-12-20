@@ -10,8 +10,11 @@ namespace VideoLoop.Imager;
 [SupportedOSPlatform("macos")]
 internal sealed class MacDisks : DiskPlatform
 {
-    /// <summary>diskutil mounts the new partition within a few seconds; allow 30.</summary>
+    /// <summary>diskutil mounts the new partition within a few seconds; allow 30 one-second tries.</summary>
     private const int MountWaitSeconds = 30;
+
+    /// <summary>Length of "/dev/", cut off to get diskutil's bare identifier ("disk4").</summary>
+    private const int DevPrefixLength = 5;
 
     public override bool IsElevated => Environment.IsPrivilegedProcess;
 
@@ -39,8 +42,15 @@ internal sealed class MacDisks : DiskPlatform
             var holdsSystem = id == systemDisk || (info.GetValueOrDefault("OSInternalMedia") as bool? ?? false);
             var mounts = MountPointsOf(list, id);
 
+            // Identity for the re-check before erasing (DiskPlatform.Refresh). diskutil has no hardware serial, so
+            // use the media UUID plus IORegistry name and device tree path, which change if another device takes diskN.
+            var serial = string.Join("|",
+                info.GetValueOrDefault("DiskUUID") as string ?? info.GetValueOrDefault("MediaUUID") as string ?? "",
+                info.GetValueOrDefault("IORegistryEntryName") as string ?? "",
+                info.GetValueOrDefault("DeviceTreePath") as string ?? "");
+
             disks.Add(new DiskInfo("/dev/" + id, info.GetValueOrDefault("MediaName") as string ?? "(unknown model)", size, bus,
-                mounts, DiskRules.Refuse(holdsSystem, removable, size, settings)));
+                mounts, DiskRules.Refuse(holdsSystem, removable, size, settings), serial));
         }
 
         return disks;
@@ -71,7 +81,7 @@ internal sealed class MacDisks : DiskPlatform
             }
 
             // Slice 1 (diskNs1) is the FAT32 boot partition.
-            var mount = Info(disk.Id[5..] + "s1").GetValueOrDefault("MountPoint") as string;
+            var mount = Info(disk.Id[DevPrefixLength..] + "s1").GetValueOrDefault("MountPoint") as string;
             if (!string.IsNullOrEmpty(mount) && BootPartition.Looks(mount))
             {
                 return mount;
@@ -92,7 +102,7 @@ internal sealed class MacDisks : DiskPlatform
     /// <summary>/dev/disk4 → /dev/rdisk4.</summary>
     private static string RawPath(DiskInfo disk)
     {
-        return "/dev/r" + disk.Id[5..];
+        return "/dev/r" + disk.Id[DevPrefixLength..];
     }
 
     private static Dictionary<string, object?> Info(string target)

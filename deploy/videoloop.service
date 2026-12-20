@@ -33,7 +33,39 @@ ExecStart=/opt/videoloop/VideoLoopHost
 
 # The host already restarts mpv by itself. This only covers the host itself crashing.
 Restart=always
+# 3 s pause between host restarts, so a crash loop does not spin the CPU.
 RestartSec=3
+
+# The player's event log (EventsLogPath; see docs/VIDEO.md). videoloop cannot write the root-owned FAT boot
+# partition, so systemd opens exactly these two files and passes them as named descriptors (systemd 253+).
+# "graceful": a missing file is skipped instead of failing the service; "append": writes go to the end.
+OpenFile=/boot/firmware/videoloop/events.log:videoloop-events:append,graceful
+OpenFile=/boot/firmware/videoloop/events.log.1:videoloop-events-old:graceful
+
+# ----- Sandboxing -----
+# Only options that cannot get in the way of the screen (DRM/KMS under /dev/dri), the sound (ALSA under
+# /dev/snd) or the tty1 session are used. Deliberately NOT set, because each can break exactly those:
+# ProtectSystem=strict, CapabilityBoundingSet, DeviceAllow/PrivateDevices and RestrictAddressFamilies.
+# Not yet tested on a Pi: if the player stops working, comment these out one at a time to find the culprit.
+#
+# No privilege gain through setuid programs or file capabilities.
+NoNewPrivileges=yes
+# Private /tmp and /var/tmp (mpv's socket is in /run/videoloop, not /tmp).
+PrivateTmp=yes
+# /home, /root and /run/user are invisible (mpv runs with --no-config; everything is in /opt/videoloop).
+ProtectHome=yes
+# /proc/sys and kernel tunables under /sys are read-only.
+ProtectKernelTunables=yes
+# No loading kernel modules (the sound and video drivers are loaded at boot, before the player starts).
+ProtectKernelModules=yes
+# The cgroup tree (/sys/fs/cgroup) is read-only.
+ProtectControlGroups=yes
+# No creating setuid or setgid files.
+RestrictSUIDSGID=yes
+# Memory cap for host + mpv. A 1080p loop needs a few hundred MB (GPU CMA memory is not counted). 768 MB leaves
+# headroom on every Pi 4 (1 GB+) and stops a leak before it eats the overlay's RAM and freezes the Pi;
+# hitting it kills the player and Restart=always starts it again.
+MemoryMax=768M
 
 [Install]
 WantedBy=multi-user.target

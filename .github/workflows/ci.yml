@@ -1,5 +1,6 @@
 # Checks every pull request and every push to main: the solution builds with no warnings, the tests pass, and
-# the Pi's shell scripts pass shellcheck. The image workflow (image.yml) runs the same tests before it builds.
+# the shell scripts pass shellcheck and the base-image lookup test. The image workflow (image.yml) runs the same
+# .NET tests before it builds.
 name: ci
 
 on:
@@ -7,6 +8,9 @@ on:
   push:
     branches:
       - main
+
+# Every action is pinned to a full commit SHA (a tag can be moved; a commit cannot), with the version in a comment.
+# Dependabot (.github/dependabot.yml) proposes updates to the pins.
 
 # Nothing here writes to the repository.
 permissions:
@@ -20,14 +24,15 @@ concurrency:
 jobs:
   dotnet:
     runs-on: ubuntu-24.04
+    # A normal run takes a few minutes; the cap only stops a hung build or test.
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
       # The SDK version comes from global.json, the same file a local build uses.
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           global-json-file: global.json
 
@@ -42,7 +47,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -50,4 +55,8 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck --version
-          shellcheck deploy/*.sh
+          shellcheck deploy/*.sh deploy/tests/*.sh
+
+      # The base-image lookup against a fake OS list (no network); jq is preinstalled on the runners too.
+      - name: latest-base-image.sh test
+        run: bash deploy/tests/latest-base-image-test.sh
