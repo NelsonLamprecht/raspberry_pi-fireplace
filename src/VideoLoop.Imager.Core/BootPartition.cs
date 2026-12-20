@@ -12,6 +12,12 @@ namespace VideoLoop.Imager;
 /// </summary>
 public static class BootPartition
 {
+    /// <summary>
+    /// The marker file in the "videoloop" folder that tells firstboot.sh not to switch on the read-only overlay
+    /// file system (see <see cref="ImagerSettings.ReadOnlyOverlay"/>).
+    /// </summary>
+    public const string NoOverlayFile = "no-overlay.txt";
+
     /// <summary>Text files the Pi reads must have Linux line endings, or bash and systemd choke on the "\r".</summary>
     private static readonly string[] TextExtensions = [".sh", ".service", ".conf", ".json", ".txt"];
 
@@ -43,6 +49,18 @@ public static class BootPartition
 
         WriteText(Path.Combine(folder, "appsettings.json"), AppSettings(payload.HostAppSettings, s));
         WriteText(Path.Combine(folder, "asound.conf"), AsoundConf(s));
+
+        // firstboot.sh switches on the read-only overlay unless this file is there. Removed again when the
+        // setting is on, so a card prepared twice follows the latest choice.
+        var noOverlay = Path.Combine(folder, NoOverlayFile);
+        if (s.ReadOnlyOverlay)
+        {
+            File.Delete(noOverlay);
+        }
+        else
+        {
+            WriteText(noOverlay, "Present: Video Loop's first boot leaves the root file system writable (no read-only overlay).\nDelete this file before the first boot to switch the overlay on.\n");
+        }
 
         WriteText(Path.Combine(root, "user-data"), CloudInit.UserData(s, answers));
         WriteText(Path.Combine(root, "meta-data"), CloudInit.MetaData(answers));

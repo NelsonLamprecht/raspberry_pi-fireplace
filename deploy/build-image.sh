@@ -212,9 +212,15 @@ in_chroot() {
 }
 
 # ----- Install -----
-echo "Installing mpv and alsa-utils"
+echo "Installing mpv, alsa-utils and overlayroot"
 in_chroot apt-get update
-in_chroot apt-get install -y --no-install-recommends mpv alsa-utils
+in_chroot apt-get install -y --no-install-recommends mpv alsa-utils overlayroot
+# overlayroot (for firstboot.sh's "raspi-config nonint enable_overlayfs") works from the initramfs: build it
+# for every kernel now and check, so the Pi never needs network or an initramfs rebuild for it.
+in_chroot update-initramfs -u -k all
+for initrd in "$MNT"/boot/initrd.img-*; do
+  in_chroot lsinitramfs "/boot/${initrd##*/}" | grep overlayroot >/dev/null || die "overlayroot is missing from $initrd"
+done
 
 # Same user and groups as install.sh and videoloop.service (User=videoloop, Group=videoloop,
 # SupplementaryGroups=video render audio input tty).

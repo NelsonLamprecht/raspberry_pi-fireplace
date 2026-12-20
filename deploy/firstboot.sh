@@ -5,7 +5,8 @@
 # and videoloop.service, so nothing is installed here and no network is needed. The prep tool left the
 # card's own files in /boot/firmware/videoloop:
 #   video.mkv, appsettings.json, asound.conf (and this script)
-# This script copies them into place and switches the player on.
+# This script copies them into place, switches the player on, then switches on the read-only overlay file
+# system and restarts once (see "Read-only root" below).
 # Output goes to /var/log/videoloop-firstboot.log as well as the boot log.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -103,6 +104,9 @@ write_diagnostics() {
     echo "===== /opt/videoloop/IMAGE-VERSION ====="
     cat /opt/videoloop/IMAGE-VERSION 2>/dev/null || echo "(missing: not the Video Loop image?)"
     echo
+    echo "===== /boot/firmware/cmdline.txt (overlayroot=tmpfs: read-only overlay from the next boot) ====="
+    cat /boot/firmware/cmdline.txt 2>/dev/null || true
+    echo
     echo "===== /var/log/videoloop-firstboot.log ====="
     cat /var/log/videoloop-firstboot.log 2>/dev/null || true
     echo
@@ -198,10 +202,57 @@ fi
 # Free the boot partition: firmware and kernel updates need room there, and everything is in
 # /opt/videoloop now. The small files stay as a record of this card's settings.
 rm -f "$HERE/video.mkv"
+
+# ----- Read-only root (overlay file system) -----
+# With the video in place and the service enabled, switch on Raspberry Pi OS's own overlay file system:
+# from the next boot the root file system is mounted read-only and every write goes to a RAM layer that is
+# thrown away at power-off. That protects the SD card from wear and from corruption when the power is
+# pulled. Only the root file system: the boot partition stays writable (no enable_bootro), so
+# firstboot-log.txt and the settings can still be read and edited from a PC.
+# Opt out: the imager writes videoloop/no-overlay.txt when ReadOnlyOverlay is false (or create it by hand
+# before the first boot).
+# This must work offline. "raspi-config nonint enable_overlayfs" only edits cmdline.txt (adds
+# overlayroot=tmpfs) when the overlayroot package is installed, but runs "apt-get install overlayroot"
+# when it is not, so check first: build-image.sh installs overlayroot and builds the initramfs with it.
+# A failure here is only a warning: the player works either way.
+overlay=no
+if [ -e "$HERE/no-overlay.txt" ]; then
+  echo "Read-only overlay: not enabled ($HERE/no-overlay.txt is present)."
+elif ! command -v raspi-config >/dev/null; then
+  echo "WARNING: read-only overlay not enabled: raspi-config is not installed."
+elif [ "$(dpkg-query -W -f='${db:Status-Status}' overlayroot 2>/dev/null || true)" != installed ]; then
+  echo "WARNING: read-only overlay not enabled: the overlayroot package is not in this image (rebuild it with deploy/build-image.sh)."
+else
+  status "Switching on the read-only overlay..."
+  if raspi-config nonint enable_overlayfs && [ "$(raspi-config nonint get_overlay_conf)" = 0 ]; then
+    overlay=yes
+    echo "Read-only overlay: enabled (overlayroot=tmpfs added to the kernel command line); it takes effect after a restart."
+  else
+    echo "WARNING: read-only overlay not enabled: raspi-config nonint enable_overlayfs failed."
+  fi
+fi
+
+if [ "$overlay" = yes ]; then
+  # The overlay only starts at the next boot, so restart once. Not from here: this script runs inside
+  # cloud-init, and restarting before cloud-init has finished would make it run this script again on the
+  # next boot. A separate transient unit waits for cloud-init to finish (at most 10 minutes), then
+  # restarts. By then this script has exited and its EXIT trap has written firstboot-log.txt.
+  if systemd-run --unit=videoloop-overlay-reboot --description="Video Loop: restart to switch on the read-only overlay" \
+      /bin/sh -c 'timeout 600 cloud-init status --wait >/dev/null 2>&1; sync; systemctl reboot'; then
+    echo "Restart scheduled for when cloud-init has finished."
+  else
+    echo "WARNING: could not schedule the restart; the read-only overlay starts at the next power-on."
+  fi
+fi
 echo "Video Loop first boot finished."
 
 # Success: put the LED back to normal, leave an OK line above the login prompt, and tell the viewer.
 # date's default format has no backslashes, so it is safe for agetty.
 led_success
-write_issue "Video Loop first boot: OK ($(date 2>/dev/null || true))"
-status "Done - the video should start now"
+if [ "$overlay" = yes ]; then
+  write_issue "Video Loop first boot: OK, read-only overlay on ($(date 2>/dev/null || true))"
+  status "Done - restarting once to switch on the read-only overlay, then the video starts"
+else
+  write_issue "Video Loop first boot: OK ($(date 2>/dev/null || true))"
+  status "Done - the video should start now"
+fi

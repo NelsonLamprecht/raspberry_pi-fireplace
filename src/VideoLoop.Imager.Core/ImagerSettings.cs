@@ -104,6 +104,14 @@ public sealed class ImagerSettings
     /// <summary>Install unattended-upgrades so security fixes install by themselves.</summary>
     public bool AutoUpdates { get; set; } = false;
 
+    /// <summary>
+    /// After a successful first boot, switch on Raspberry Pi OS's read-only overlay file system: the root file
+    /// system is mounted read-only and all writes go to RAM and are lost at power-off, which protects the SD
+    /// card from wear and from corruption when the power is pulled. The boot partition stays writable. False
+    /// writes videoloop/no-overlay.txt, which tells firstboot.sh to leave the root file system writable.
+    /// </summary>
+    public bool ReadOnlyOverlay { get; set; } = true;
+
     /// <summary>Hide the rainbow square, the Raspberry logos and the scrolling boot text.</summary>
     public bool QuietBoot { get; set; } = true;
 
