@@ -9,15 +9,88 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec > >(tee -a /var/log/videoloop-firstboot.log) 2>&1
 
+# ----- What the person in front of the TV sees -----
+# The Pi usually has no network and nobody logs in, so progress is shown three ways:
+#   1. status lines printed straight onto the HDMI console (/dev/tty1), so they appear even over the
+#      login prompt;
+#   2. the green activity LED (see led_* below);
+#   3. a one-line result above the login prompt (/etc/issue.d/videoloop.issue), shown on every later boot.
+# None of this may stop the setup, so every write tolerates failure ("|| true"). "2>/dev/null" comes
+# before the "> file" redirect on purpose: redirects apply left to right, so a missing file's error
+# message is already silenced when the open fails.
+
+# Print a progress line to the log (stdout tees to it) and directly to the screen.
+status() {
+  echo "[Video Loop] $*"
+  printf '\n[Video Loop] %s\n' "$*" 2>/dev/null > /dev/tty1 || true
+}
+
+# The green activity LED: "ACT" on a Pi 4 with a current kernel, "led0" on older kernels. Empty if neither
+# exists (for example in a container), in which case the led_* functions do nothing.
+LED=""
+for candidate in /sys/class/leds/ACT /sys/class/leds/led0; do
+  if [ -w "$candidate/trigger" ]; then
+    LED="$candidate"
+    break
+  fi
+done
+
+# Remember the LED's normal trigger so it can be put back on success. The trigger file lists every
+# trigger with the active one in [brackets]; fall back to mmc0 (disk activity, the Pi's default).
+LED_ORIGINAL_TRIGGER=mmc0
+if [ -n "$LED" ]; then
+  current="$(sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$LED/trigger" 2>/dev/null || true)"
+  if [ -n "$current" ]; then
+    LED_ORIGINAL_TRIGGER="$current"
+  fi
+fi
+
+# LED meanings:
+#   heartbeat (double blink, repeating) = first boot setup is running, do not power off
+#   fast blink (5 times a second)       = first boot setup failed
+#   normal (flickers with disk activity) = setup finished
+led_setup() {
+  [ -n "$LED" ] || return 0
+  echo heartbeat 2>/dev/null > "$LED/trigger" || true
+}
+led_success() {
+  [ -n "$LED" ] || return 0
+  echo "$LED_ORIGINAL_TRIGGER" 2>/dev/null > "$LED/trigger" || true
+}
+led_failure() {
+  [ -n "$LED" ] || return 0
+  # The timer trigger creates delay_on/delay_off, so set the trigger first.
+  echo timer 2>/dev/null > "$LED/trigger" || true
+  echo 100 2>/dev/null > "$LED/delay_on" || true
+  echo 100 2>/dev/null > "$LED/delay_off" || true
+}
+
+# Write the result line agetty shows above the login prompt. agetty treats a backslash as the start of an
+# escape (\n, \l and so on), so the text must not contain one; dates and paths here never do.
+write_issue() {
+  { mkdir -p /etc/issue.d && printf '%s\n\n' "$*" > /etc/issue.d/videoloop.issue; } 2>/dev/null || true
+}
+
 # Always leave a diagnostics file on the boot partition, whether this script succeeds or fails. The Pi may
 # have no network and the account may have no password, so putting the card in a PC is often the only way
 # to see what happened. Every command tolerates failure so the trap itself can never hide the real error,
 # and the original exit status is passed on unchanged.
 write_diagnostics() {
-  local status=$?
+  # Named "rc" rather than "status" so it does not read like the status() function above.
+  local rc=$?
+
+  # On failure, show it on the screen, the LED and the login prompt first, so the person watching knows
+  # at once and the FAILED line also lands in the log copied below. The success path at the end of the
+  # script reports its own result.
+  if [ "$rc" -ne 0 ]; then
+    led_failure
+    write_issue "Video Loop first boot: FAILED - see /boot/firmware/videoloop/firstboot-log.txt"
+    status "FAILED (exit code $rc). Details: /boot/firmware/videoloop/firstboot-log.txt - read it on a PC or log in and run: sudo cat /var/log/videoloop-firstboot.log"
+  fi
+
   {
     echo "Video Loop first boot diagnostics"
-    echo "Exit status: $status"
+    echo "Exit status: $rc"
     date || true
     echo
     echo "===== /var/log/videoloop-firstboot.log ====="
@@ -34,10 +107,12 @@ write_diagnostics() {
   } > "$HERE/firstboot-log.txt" 2>&1 || true
   # The boot partition is FAT; sync so the file reaches the card even if the Pi is unplugged soon after.
   sync || true
-  exit "$status"
+  exit "$rc"
 }
 trap write_diagnostics EXIT
 echo "Video Loop first boot: $(date)"
+led_setup
+status "First boot setup started - please wait, do not power off"
 
 # Belt and braces: keep the legacy first-boot user wizard off on later boots (headless, no keyboard).
 systemctl mask userconfig.service || true
@@ -45,7 +120,7 @@ systemctl mask userconfig.service || true
 if compgen -G "$HERE/debs/*.deb" >/dev/null; then
   # Install from the bundled files only. --no-download makes apt fail loudly instead of silently trying
   # the network if anything were missing; apt still works out the right install order.
-  echo "Installing bundled packages (offline)..."
+  status "Installing the player packages (offline)..."
   if ! apt-get install -y --no-install-recommends --no-download "$HERE"/debs/*.deb; then
     # A bundled package was missing or would not install. Try once more from the network, in case the
     # Pi has one; otherwise stop here so the log says exactly why the player is not there.
@@ -61,8 +136,19 @@ if compgen -G "$HERE/debs/*.deb" >/dev/null; then
   fi
 fi
 
+# Tell the viewer roughly how much is being copied, since a large clip takes a while on an SD card.
+# Information only: if stat fails the size is just left out.
+video_mb="$(stat -c %s "$HERE/video.mkv" 2>/dev/null || true)"
+if [ -n "$video_mb" ]; then
+  status "Installing the player and the video (this copies about $(( video_mb / 1024 / 1024 )) MB)..."
+else
+  status "Installing the player and the video..."
+fi
+
 # install.sh skips its own apt step when mpv is already there.
 bash "$HERE/install.sh" "$HERE/video.mkv" "$HERE/VideoLoopHost"
+
+status "Starting the video loop..."
 
 # Report whether the player came up, so the log (and firstboot-log.txt) says so plainly. The service may
 # take a moment to start, so wait up to 15 seconds. This is information only: the script does not fail.
@@ -86,3 +172,9 @@ fi
 # /opt/videoloop now. The small files stay so install.sh can be re-run by hand.
 rm -rf "$HERE/debs" "$HERE/video.mkv" "$HERE/VideoLoopHost"
 echo "Video Loop first boot finished."
+
+# Success: put the LED back to normal, leave an OK line above the login prompt, and tell the viewer.
+# date's default format has no backslashes, so it is safe for agetty.
+led_success
+write_issue "Video Loop first boot: OK ($(date 2>/dev/null || true))"
+status "Done - the video should start now"
