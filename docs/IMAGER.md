@@ -29,7 +29,8 @@ Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json
 | Option | What it does |
 | --- | --- |
 | `--video clip.mp4` | Loop this video (overrides `VideoPath`) |
-| `--os-image <path\|url>` | Write this `.img` or `.img.xz` instead of a release image (overrides `ImagePath`) |
+| `--os-image <path\|url>` | Write this `.img` or `.img.xz` (a local file or an `https://` URL) instead of a release image (overrides `ImagePath`). It must have `<image>.sha256` next to it |
+| `--allow-unverified` | Write an `--os-image` that has no `.sha256` anyway. Only on the command line, never from `imager.json`; each card's `provenance.json` records it (`checks.unverifiedImageAllowed`, `checks.imageSha256Checked`) |
 | `--image-tag image-v1.2.0` | Write the image from exactly this release instead of the newest (overrides `ImageTag`; see [Pinning a release](#pinning-a-release)) |
 | `--config other.json` | Use this settings file. When given, it must exist: the imager stops rather than carry on with the defaults |
 | `--list` | Show the disks and why any are refused |
@@ -39,7 +40,7 @@ Anything else on the command line is an error, and a key in `imager.json` that i
 
 ## What it does
 
-1. **Gets the image.** It asks GitHub for the newest published release in `ImageRepository` that has a `videoloop-*.img.xz` and its `.sha256` (drafts and prereleases are skipped), or for the release named by `ImageTag`, downloads the image and checks it against the `.sha256`. The download is cached in `out/cache` in the repository (`CacheFolder`; never in your user profile), so the next card does not download again. It also reads the image's `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)), which gives the image's uncompressed size and SHA-256. With `--os-image` (or `ImagePath`) it writes that local file or URL instead; it is checked against `<image>.sha256` and read with `<image>.manifest.txt` when they sit next to it, and otherwise written with a warning.
+1. **Gets the image.** It asks GitHub for the newest published release in `ImageRepository` that has a `videoloop-*.img.xz` and its `.sha256` (drafts and prereleases are skipped), or for the release named by `ImageTag`, downloads the image and checks it against the `.sha256`. The download is cached in `out/cache` in the repository (`CacheFolder`; never in your user profile), so the next card does not download again. It also reads the image's `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)), which gives the image's uncompressed size and SHA-256. With `--os-image` (or `ImagePath`) it writes that local file or `https://` URL instead (plain `http://` is refused: anyone on the network path could swap both the image and its checksum). It is checked against `<image>.sha256` next to it and read with `<image>.manifest.txt` when that is there too. Without a `.sha256` the imager stops, unless `--allow-unverified` is given.
 2. **Writes the card** and reads it back to check every byte (this can be switched off to save time). On the way, the boot partition is made bigger when the video would not fit on the stock one (about 512 MB). With the manifest, a card that is too small is refused before anything is written, and the decompressed image is checked against the published uncompressed SHA-256 (images released before manifests existed skip both checks, with a warning).
 3. **Sets up the first boot** on the card's boot partition. Only this card's own files are added; the player, mpv and the first-boot script are already in the image.
    - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes). `user-data` runs the image's own `/opt/videoloop/firstboot.sh`, never a script from your PC.
@@ -70,6 +71,8 @@ Every card can be traced to the exact commit, image, package set, video and sett
 | Image manifest | `<image>.manifest.txt` on the GitHub release, and `/opt/videoloop/image-manifest.txt` inside the image | The git commit the image was built from (`-dirty` if the tree had uncommitted changes), `ci` or `local` build and a link to the Actions run, build time, the Raspberry Pi OS base image's URL and SHA-256, the SHA-256 of each Video Loop file copied in (host program, first-boot script, service), and every installed package with its version. The release copy also has the image's uncompressed size and SHA-256. |
 | Card provenance | `videoloop/provenance.json` on the boot partition, `/opt/videoloop/provenance.json` on the Pi, and `out/cards/<UTC time>-<hostname>.json` on the PC that wrote it | The imager's version and commit, when the card was written (UTC), the release tag, download URL and SHA-256s of the image and the commit it was built from, the video's file name, size and SHA-256, which checks ran, and every imager setting. Secrets are never in it: the Wi-Fi password, the login password and the SSH keys are only marked `set` or `not set`. Paths on your PC (the cache folder, SSH key paths, folders) are left out. |
 | First-boot log | `videoloop/firstboot-log.txt` on the boot partition, `/var/log/videoloop-firstboot.log` on the Pi | The manifest's commit line, the card provenance and what the first boot did |
+| Overlay check | `videoloop/boot2-status.txt` on the boot partition | Written once, on the boot after the first boot: whether `/` is the read-only overlay (`findmnt /`, `raspi-config`) and whether the player is running |
+| Event log | `videoloop/events.log` (and `events.log.1`) on the boot partition | One line per player start, restart and failure, kept across power cuts ([VIDEO.md](VIDEO.md#the-event-log-player-restarts-after-a-power-cut)) |
 | Player start record | `journalctl -u videoloop` on the Pi | At every start: the host's version and commit, the image's commit, the player settings, and the video's size and SHA-256 |
 
 **Reading a card on a PC:** open `videoloop/provenance.json` on the boot partition. `image.releaseTag` names the release, `image.sha256` matches that release's `.sha256`, and `image.buildCommit` is the commit to look at (`git show <commit>`).
@@ -90,15 +93,15 @@ To check that the video on the Pi is still the one that was written, compare `sh
 At the end of a successful first boot (video copied in, player switched on), `firstboot.sh` switches on Raspberry Pi OS's own overlay file system with `raspi-config nonint enable_overlayfs` and restarts the Pi once. From then on:
 
 - The root file system (`/`) is mounted **read-only**. Every write (logs, temporary files, anything you change) goes to a layer in RAM and is **thrown away at power-off or restart**.
-- That protects the SD card: almost nothing is written to it, so it does not wear out, and pulling the power cannot corrupt it. A video loop player is often switched off at the wall, so this matters.
-- The player's logs (`journalctl -u videoloop`) only cover the current boot.
+- That protects the SD card: almost nothing is written to the root file system, so it does not wear out, and pulling the power cannot corrupt it. A video loop player is often switched off at the wall, so this matters. The FAT boot partition is the exception: it stays writable, and the player appends a line to `videoloop/events.log` there at every start or restart, so a power cut in the instant of such a write can, rarely, damage that partition.
+- The player's logs (`journalctl -u videoloop`) only cover the current boot: the journal is kept in RAM, capped at 32 MB (`/etc/systemd/journald.conf.d/videoloop.conf`). Player starts, restarts and failures are also kept across power cuts in `videoloop/events.log` on the boot partition (see [VIDEO.md](VIDEO.md#the-event-log-player-restarts-after-a-power-cut)).
 - The **boot partition stays writable** (the overlay's optional read-only boot partition is not used), so `videoloop/firstboot-log.txt`, `config.txt` and `cmdline.txt` can still be read and edited from a PC.
 
 It needs nothing from the network: the image already has the `overlayroot` package and an initramfs built with it (`deploy/build-image.sh` checks this), so `raspi-config` only adds `overlayroot=tmpfs` to `cmdline.txt`. If the image lacks `overlayroot`, or `raspi-config` fails, first boot still succeeds and the log says the overlay was not switched on.
 
 To leave it off: set `ReadOnlyOverlay` to false in `imager.json` before writing the card. On a card that is already written but has not booted yet, create an empty `videoloop/no-overlay.txt` on its boot partition.
 
-**Is it on?** Log in and run `findmnt /`: the file system type (FSTYPE) is `overlay` when it is on and `ext4` when it is off. `sudo raspi-config nonint get_overlay_now` prints `0` when it is on now and `1` when it is off (`get_overlay_conf` says the same about the next boot). `cmdline.txt` on the boot partition contains `overlayroot=tmpfs` when it is set for the next boot.
+**Is it on?** Without logging in: on a PC, open `videoloop/boot2-status.txt` on the boot partition. The image writes it once, on the boot after the first boot (`videoloop-boot-status.service`, switched on by `firstboot.sh` just before the overlay), with the output of `findmnt /`, `raspi-config nonint get_overlay_now`, the kernel command line and whether the player is running. Delete the file to have it written again at the next boot. Logged in: run `findmnt /`: the file system type (FSTYPE) is `overlay` when it is on and `ext4` when it is off. `sudo raspi-config nonint get_overlay_now` prints `0` when it is on now and `1` when it is off (`get_overlay_conf` says the same about the next boot). `cmdline.txt` on the boot partition contains `overlayroot=tmpfs` when it is set for the next boot.
 
 **To change the video, the settings or the packages**, switch the overlay off, make the changes, and switch it on again. Over SSH:
 
@@ -117,7 +120,7 @@ Changes made while the overlay is on are lost at the next restart, and copying a
 
 ## Building the image
 
-The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which first runs the tests, then `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the current Raspberry Pi OS Lite (64-bit), installs mpv, alsa-utils, overlayroot (for the [read-only overlay](#read-only-overlay)), `VideoLoopHost` and the first-boot script, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256` and `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)).
+The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which first runs the tests, then `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the Raspberry Pi OS Lite (64-bit) image pinned in `deploy/base-image.env` (see [The base image](#the-base-image)), installs mpv, alsa-utils, overlayroot (for the [read-only overlay](#read-only-overlay)), `VideoLoopHost` and the first-boot script, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256` and `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)).
 
 - **A release:** merge the change into `main`, then push a tag `image-vX.Y.Z` on a commit that is on `main` (for example `git tag image-v1.0.0 origin/main && git push origin image-v1.0.0`). The workflow attaches the image, its `.sha256` and its `.manifest.txt` to a GitHub release with that tag, and the imager picks it up from then on (or pin it with `ImageTag`). A tag containing `-` (for example `image-v1.0.0-rc1`) becomes a prerelease, which the imager ignores unless pinned, so it is a safe way to test. The release is refused when the tag's commit is not on `main`, and when the release already has files: a published image is never replaced. To publish again on purpose, delete the release on GitHub (cards already written still name the old SHA-256 in their provenance) or, better, tag a new version.
 - **A test build:** run the workflow by hand (Actions > image > Run workflow). The image is kept as a build artifact for 7 days instead of a release; download it and pass it with `--os-image`. The Run workflow button only appears once `image.yml` is on the default branch (`main`).
@@ -128,11 +131,77 @@ The image is built by the GitHub Actions workflow `.github/workflows/image.yml`,
   sudo deploy/build-image.sh --host artifacts/pi --out out --version 1.0.0-local
   ```
 
-  It also needs `curl`, `jq`, `xz`, `sfdisk`, `e2fsck` and `resize2fs`. `--base-image <file.img.xz>` starts from a Raspberry Pi OS image you already have; `--help` lists the options. A local build records `builder: local` and the commit from `git` in its manifest, with `-dirty` added when there are uncommitted changes, so it is never mistaken for a release.
+  It also needs `curl`, `jq`, `xz`, `sfdisk`, `e2fsck` and `resize2fs`. `--base-image <file.img.xz>` starts from a Raspberry Pi OS image you already have; it must be checked, with `--base-sha256 <hex>` or a `<file>.sha256` next to it (or knowingly skipped with `--allow-unverified-base`), and it must contain cloud-init (`/etc/cloud`). `--help` lists the options. A local build records `builder: local` and the commit from `git` in its manifest, with `-dirty` added when there are uncommitted changes, so it is never mistaken for a release. On Windows, build in WSL: see [Building in WSL](#building-in-wsl).
+
+The build stops rather than produce an image that would fail quietly on the Pi: it checks that `overlayroot` is inside `/boot/firmware/initramfs8` (and `initramfs_2712` when present), the initramfs files the Pi's firmware actually loads, so the read-only overlay really comes up.
+
+### The base image
+
+`deploy/base-image.env` pins the Raspberry Pi OS Lite (64-bit) image every build starts from: its download URL, the SHA-256 of the `.img.xz`, its release date and, when known, the SHA-256 of the decompressed image. Two builds of the same commit therefore start from the same bytes, and moving to a newer Raspberry Pi OS is a reviewed commit, not something that happens on the day of a build. The manifest says which way the base was chosen (`base-image-mode: pinned`, `latest` or `local`) and whether it was checked (`base-image-verified`).
+
+To move to a newer Raspberry Pi OS (or to fill the file in the first time, while it still holds `PLACEHOLDER` values, which make the build stop with an explanation):
+
+```bash
+sudo deploy/build-image.sh --host artifacts/pi --out out --version check --latest
+```
+
+`--latest` looks up the current image in Raspberry Pi's OS list (the one Raspberry Pi Imager uses), checks it against the SHA-256 published there, builds from it, and prints four `BASE_IMAGE_*` lines at the end. Paste them into `deploy/base-image.env`, commit, and build without `--latest`.
+
+### Building in WSL
+
+`deploy/build-image.sh` runs in WSL 2 on Windows the same way it runs in CI, with the arm64 programs emulated by qemu:
+
+1. **Use WSL 2 with Ubuntu 24.04** (`wsl --install -d Ubuntu-24.04` in PowerShell), and switch on systemd in it, which `binfmt-support` needs to register qemu at start-up: put these lines in `/etc/wsl.conf` inside Ubuntu, then run `wsl --shutdown` in PowerShell and open Ubuntu again.
+
+   ```ini
+   [boot]
+   systemd=true
+   ```
+
+2. **Install the tools:**
+
+   ```bash
+   sudo apt update
+   sudo apt install -y qemu-user-static binfmt-support curl jq xz-utils e2fsprogs fdisk util-linux git
+   ```
+
+   and the .NET SDK named in `global.json` (see [Microsoft's instructions for Ubuntu](https://learn.microsoft.com/dotnet/core/install/linux-ubuntu)), or publish the host on Windows and copy `artifacts/pi` over.
+
+3. **Check the arm64 emulation:** `cat /proc/sys/fs/binfmt_misc/qemu-aarch64` must say `enabled` and its `flags:` line must contain `F`. The F ("fix binary") flag makes the kernel load the emulator once, up front, so it still works inside the image's chroot, where `/usr/bin/qemu-aarch64-static` does not exist. Without it, every command in the chroot fails with "No such file or directory". If it is missing, run `sudo systemctl restart systemd-binfmt` and look again.
+
+4. **Check loop devices:** the script attaches the image with `losetup`. `sudo losetup -f` must print a device such as `/dev/loop0`; if it prints an error, run `sudo modprobe loop`.
+
+5. **Work in the Linux file system**, not under `/mnt/c`: clone the repository into your WSL home folder (`git clone https://github.com/NelsonLamprecht/videoloop-raspberrypi.git ~/videoloop-raspberrypi`). On `/mnt/c` the multi-gigabyte image work is many times slower, and file permissions and ownership (which the image's files need) do not work.
+
+6. **Build** from the repository root:
+
+   ```bash
+   dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o artifacts/pi
+   sudo deploy/build-image.sh --host artifacts/pi --out out --version 1.0.0-local
+   ```
+
+   The image, its `.sha256` and its `.manifest.txt` land in `out/` in the repository (ignored by git). From Windows they are at `\\wsl$\Ubuntu-24.04\home\<you>\videoloop-raspberrypi\out`; pass the `.img.xz` to the imager with `--os-image`, and it finds the `.sha256` next to it.
+
+### Checking a release image
+
+Every release image and its manifest carry a [GitHub artifact attestation](https://docs.github.com/actions/security-for-github-actions/using-artifact-attestations): a record, signed by GitHub, that those exact bytes were built by this repository's `image` workflow from a given commit. With the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh attestation verify videoloop-1.0.0-2025-05-13-arm64-lite.img.xz --repo NelsonLamprecht/videoloop-raspberrypi
+```
+
+It prints the workflow, the commit and the tag the file was built from, and fails for a file that was not built there (or was changed afterwards). The same works for the `.manifest.txt`.
 
 ### Who can publish an image
 
 The GitHub release is what the imager trusts, so control who can create `image-v*` tags. On GitHub: **Settings > Rules > Rulesets > New ruleset > New tag ruleset**. Name it (for example "image tags"), set **Enforcement status** to Active, add the target **Include by pattern** `image-v*`, tick **Restrict creations**, **Restrict updates** and **Restrict deletions**, and under **Bypass list** add **Repository admin**. Then only admins can create a release tag, and nobody can move or delete one to swap the image behind it. Together with the workflow's checks (tests pass, the commit is on `main`, an existing release is never overwritten), every release image comes from reviewed code on `main`.
+
+### Repository settings
+
+Two settings on GitHub, made once by the repository owner, complete the checks in the workflows:
+
+- **Immutable releases:** **Settings > General > Releases**, tick **Enable release immutability** (if your repository has the option). Once a release is published, its files and its tag can then no longer be changed or replaced, by anyone, so the image behind a tag is fixed for good.
+- **Protect `main`:** **Settings > Rules > Rulesets > New ruleset > New branch ruleset**. Target the default branch, set **Enforcement status** to Active, tick **Require a pull request before merging** and **Require status checks to pass**, and add the checks from `ci.yml` (`dotnet` and `shellcheck`). Since a release can only be cut from a commit on `main`, every release image then comes from reviewed code that built and passed its tests.
 
 ## Safety
 
@@ -141,7 +210,7 @@ A mistake here wipes a disk, so the imager only offers a disk when every check p
 - It must be removable: an SD card reader or USB stick. USB hard disks and SSDs are refused.
 - It must not hold the running system or the imager itself. On Windows, Disk 0 is always refused too. On Linux, anything mounted outside `/media`, `/run/media` or `/mnt`, used as swap, or part of LVM, RAID or encryption is refused.
 - It must be no bigger than 64 GB (`MaxDiskSizeGb`), so an external backup drive can never be picked.
-- You confirm by typing `ERASE <disk>`, and the disk is checked again right before writing in case the card was swapped.
+- You confirm by typing `ERASE <disk>`, and the disk is checked again right before writing in case the card was swapped: same size and the same serial number or other identifier (Linux: the card's serial for a built-in SD slot, otherwise the reader's; Windows: the drive's serial and Plug and Play ID; macOS: what `diskutil` reports, its UUID and device path). A USB reader usually reports its own serial, not the card's, so there a swapped card of the same size is only caught by the size check.
 
 Refused disks are still listed, with the reason, so you can see why a reader is not offered.
 
@@ -156,7 +225,7 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `VideoPath` | `video.mkv` | The video to loop |
-| `ImagePath` | empty | A local `.img`/`.img.xz` or an http(s) URL to write instead of the newest release image (`--os-image` sets it) |
+| `ImagePath` | empty | A local `.img`/`.img.xz` or an `https://` URL to write instead of the newest release image (`--os-image` sets it). It needs a `<image>.sha256` next to it unless `--allow-unverified` is passed |
 | `ImageRepository` | `NelsonLamprecht/videoloop-raspberrypi` | The GitHub repository (`owner/name`) whose releases hold the image |
 | `ImageTag` | empty | Pin one release by its tag (for example `image-v1.2.0`) so a batch of cards is identical; empty = the newest release (`--image-tag` sets it; see [Pinning a release](#pinning-a-release)) |
 | `CacheFolder` | `out/cache` | Where downloaded images are kept. A relative path is taken from the repository root (the folder holding `VideoLoop.slnx`), so the cache sits next to `out/cards` and is ignored by git; delete it to free the space |
@@ -171,7 +240,7 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | `Audio` / `Volume` | true / 60 | Sound over HDMI, 0 to 100 |
 | `QuietBoot` | true | No rainbow, logos or boot text |
 | `DisableBluetooth` | true | Bluetooth off |
-| `AutoUpdates` | false | Installs unattended-upgrades (needs network). With the read-only overlay on, updates only last until the next restart, so set `ReadOnlyOverlay` to false if you want them |
+| `AutoUpdates` | false | Installs unattended-upgrades (needs network). Only allowed with `ReadOnlyOverlay` false: with the overlay on, every update would be written to RAM and lost at the next restart, so the imager refuses the combination before touching a card |
 | `ReadOnlyOverlay` | true | After a successful first boot, mount the root file system read-only with writes in RAM (see [Read-only overlay](#read-only-overlay)) |
 | `MaxDiskSizeGb` | 64 | Biggest disk ever offered |
 
@@ -186,6 +255,19 @@ ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./in
 ```
 
 `publish` builds the host for the Pi and gathers it with the installer, service and sound setting into `artifacts/pi`; `out/loop.mkv` is the clip made by Prep. The installer needs network on the Pi (it installs mpv with `apt`). A Pi installed this way does not get the read-only overlay or a `provenance.json`. What the installer does, and how to replace the clip later: [VIDEO.md, section 4](VIDEO.md#4-install-on-the-pi).
+
+## Troubleshooting
+
+- **First boot FAILED** (fast-blinking LED, a `FAILED` line above the login prompt): read `videoloop/firstboot-log.txt` on the boot partition from a PC. It ends with the error, then the player's status and the end of cloud-init's log. A failed first boot never switches the read-only overlay on, so whatever you fix over SSH or on the keyboard is kept.
+- **Retrying a failed first boot by hand:** fix the cause (for example put a missing `video.mkv` back into `videoloop/` on the boot partition), then log in on the Pi and run
+
+  ```bash
+  sudo bash /opt/videoloop/firstboot.sh
+  ```
+
+  It reads the same `videoloop/` folder on the boot partition (pass another folder as its argument if needed), writes a fresh `firstboot-log.txt`, and on success switches on the overlay and restarts once, exactly as the first boot would have. Running it again after a success is harmless but restarts the Pi. Writing the card again with the imager is the clean alternative.
+- **The overlay did not come up:** `videoloop/boot2-status.txt` says `ext4` instead of `overlay` under `findmnt /`. `firstboot-log.txt` says why it was not switched on (no `overlayroot` in the image, or `raspi-config` failed). See [Read-only overlay](#read-only-overlay).
+- **What happened before a power cut:** `videoloop/events.log` on the boot partition; the journal starts empty at every boot.
 
 ## Limits worth knowing
 

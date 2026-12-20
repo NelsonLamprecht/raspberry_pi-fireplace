@@ -43,6 +43,8 @@ While it encodes, it shows a progress line with the percentage, the encoded time
 
 Other options: `--codec hevc` (smaller file, slower encode), `--crf 16` (better quality, bigger file; the default is 18 for H.264 and 22 for HEVC), `--maxrate 8M` (peak bitrate; the default is the clip's own bitrate, at most 10M), `--preset veryfast` (quicker, bigger file), `--size 1280x720`, `--fps 30`, `--length 10m` (length of the finished loop; also `600`, `1m30s` or `10:00`; the tool reads that plus the `--fade` seconds of the clip, and uses the whole clip with a warning if it is shorter), `--start 5m` (where in the clip to begin; same forms, default the beginning). Run it with `--help` for the full list.
 
+Next to the clip, Prep writes `out/loop.mkv.json`: a record of how it was made (the source's file name, size and SHA-256, every option, the frame rate, CRF and peak bitrate it chose, the exact ffmpeg command and ffmpeg's version, Prep's version and commit, and the time in UTC). The output is made bit-exact, so running Prep again on the same source with the same options and the same ffmpeg gives the same file, which the output SHA-256 in the record lets you check. Paths on your PC are cut down to file names in the record.
+
 Preview `out/loop.mkv` on your PC with any video player set to repeat, and listen to the loop point.
 
 ### Preparing a clip: examples
@@ -126,6 +128,7 @@ Settings are in `/opt/videoloop/appsettings.json`, in the `Player` section. Afte
 | Other HDMI port | Change `vc4hdmi0` to `vc4hdmi1` in `AudioDevice` and in `/etc/asound.conf`. |
 | Another clip | `VideoPath`. |
 | Restart behaviour | `HealthCheckSeconds`, `MaxMissedChecks`, `RestartDelaySeconds`, `MaxRestartDelaySeconds` and the others are explained in `src/VideoLoop.Host/PlayerOptions.cs`. |
+| Event log | `EventsLogPath` (default `/boot/firmware/videoloop/events.log`; empty switches it off) and `EventsLogMaxBytes` (default 262144, 256 KB). See [The event log](#the-event-log-player-restarts-after-a-power-cut). |
 | Stop it, to get a console | `sudo systemctl stop videoloop` over SSH. |
 | Turn it off for good | `sudo systemctl disable --now videoloop` |
 
@@ -149,8 +152,27 @@ This setup was assembled to the documentation but **has not been run on real Pi 
 - **Black screen:** `journalctl -u videoloop -b` shows the host's messages (it logs every start, restart and the reason) and mpv's. Make sure `/boot/firmware/config.txt` has `dtoverlay=vc4-kms-v3d` (the default) and not `vc4-fkms-v3d`.
 - **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run mpv by hand over SSH after `sudo systemctl stop videoloop`: `sudo -u videoloop mpv --vo=drm --fullscreen --loop-file=inf /opt/videoloop/video.mkv`. You can set `HardwareDecoding` to `no` in `appsettings.json` to compare. If it only stutters, prepare a lighter clip with `--size 1280x720`.
 - **No sound:** `aplay -l` should list `vc4hdmi0` and `vc4hdmi1`. Test with `speaker-test -c2 -D default`. Check the TV input and that the clip has an audio track: `ffprobe video.mkv`.
+- **What happened before the power was pulled?** The journal is kept in RAM (see below), so it starts empty at every boot. Read `videoloop/events.log` on the boot partition instead, on a PC or with `cat /boot/firmware/videoloop/events.log`; see [The event log](#the-event-log-player-restarts-after-a-power-cut).
 - **Keeps restarting:** the log line "Player stopped after ..." gives the reason (mpv exited with a code, or did not answer or advance). A "video file not found" message means `VideoPath` is wrong.
 - **Permission denied on /dev/dri:** `id videoloop` should list `video` and `render`.
 - **A visible jump at the loop point:** raise `--fade` (for example 3 or 4) when preparing, or use a longer source clip.
 - **Prepared file is bigger than the source:** the peak bitrate is capped at the clip's own bitrate (the `Peak bitrate:` line shows the cap), but a short clip can still come out a little bigger, and a clip whose bitrate ffprobe cannot read gets the 10 Mbit/s default. For a smaller file use `--codec hevc`, a higher `--crf` (20 to 23), `--fps 30` for a 60 fps clip, or a lower `--maxrate`.
 - **Prepare step fails:** it prints ffmpeg's message. Missing `ffprobe` or `ffmpeg` is the usual cause (see section 1).
+
+### The event log: player restarts after a power cut
+
+On a card written with the imager the system journal lives in RAM (`/etc/systemd/journald.conf.d/videoloop.conf`: `Storage=volatile`, at most 32 MB), because the read-only overlay keeps the root file system in RAM anyway. That means `journalctl` only ever shows the current boot. So the host also appends one line per event to `videoloop/events.log` on the boot partition, which stays writable and survives power cuts:
+
+```
+2026-12-20T18:04:11Z boot=3f2c9a1e up=37s host-started version=0.1.0+3f2c...
+2026-12-20T18:04:12Z boot=3f2c9a1e up=38s mpv-started pid=812
+2026-12-20T21:17:40Z boot=3f2c9a1e up=11645s player-stopped ran=11628s restart=1 in=1s reason=mpv exited with code 1
+```
+
+- The date is the Pi's clock, which can be wrong without network (the Pi 4 has no battery-backed clock). `boot=` (the start of the boot ID) groups the lines of one boot and `up=` (seconds since power-on) orders them, and both are always right.
+- Events: `host-started`, `mpv-started`, `player-stopped` (with how long it ran, the restart number, the wait and the reason) and `host-stopping`.
+- When the file reaches 256 KB (`EventsLogMaxBytes`; several thousand lines) it becomes `events.log.1`, replacing the older one, and a new `events.log` starts.
+- The player runs as the unprivileged `videoloop` user, which cannot write to the boot partition, so systemd opens exactly these two files for it (`OpenFile=` in `videoloop.service`; `firstboot.sh` creates them). With a different `EventsLogPath`, the `videoloop` user must be able to write there.
+- Writing never affects playback: a failure is logged once in the journal and otherwise ignored. A Pi set up by hand with `install.sh` has no `/boot/firmware/videoloop` folder, so there the event log stays off after that one warning.
+- The boot partition is FAT and stays writable, so a power cut in the instant a line is being written can, rarely, damage that partition; one short write per player event keeps the chance small. Set `EventsLogPath` to `""` to write nothing to the card at all.
+

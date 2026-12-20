@@ -28,7 +28,7 @@ Quick start, from the repository root on your PC (needs the .NET 11 SDK; Prep al
 
    Add `--config <file>` for another settings file, `--image-tag image-vX.Y.Z` to pin a release, or `--list` to see which disks it offers.
 
-3. **Put the card in the Pi and power it on.** The first boot needs no network: it sets up the card, restarts once, and the loop starts. From then on the card runs read-only (writes go to RAM), so pulling the power cannot corrupt it. The boot partition keeps `videoloop/provenance.json` (how the card was written) and `videoloop/firstboot-log.txt` (what the first boot did), readable on any PC.
+3. **Put the card in the Pi and power it on.** The first boot needs no network: it sets up the card, restarts once, and the loop starts. From then on the root file system runs read-only (writes go to RAM), so pulling the power cannot corrupt it. The small FAT boot partition stays writable and keeps, readable on any PC: `videoloop/provenance.json` (how the card was written), `videoloop/firstboot-log.txt` (what the first boot did), `videoloop/boot2-status.txt` (whether the read-only overlay came up) and `videoloop/events.log` (player starts and restarts, kept across power cuts). Because the player appends to `events.log` at every start or restart, a power cut in the instant of such a write can, rarely, damage the boot partition.
 
 The imager runs on Windows, macOS and Linux. Settings, safety checks, building the image, and the alternative of installing by hand on an existing Raspberry Pi OS: **[docs/IMAGER.md](docs/IMAGER.md)**. Preparing clips, player settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md)**.
 
@@ -59,11 +59,13 @@ Then pass it to the imager with `--video .\out\loop.mkv` (or set `VideoPath` in 
 | `src/VideoLoop.Host` | The .NET service that runs on the Pi: starts mpv full screen on a loop, watches it, restarts it |
 | `src/VideoLoop.Imager` | The imager, on the command line (`videoloop-imager`: Windows, macOS, Linux) |
 | `src/VideoLoop.Imager.Core` | The imager's working parts: image download, disk writing, first-boot files |
-| `tests/VideoLoop.Imager.Tests` | Tests for the imager parts that need no SD card |
+| `tests/VideoLoop.Host.Tests` | Tests for the Pi host that need no mpv or Pi: restart backoff, settings checks, the event log |
+| `tests/VideoLoop.Imager.Tests` | Tests for the imager parts that need no SD card, including the Linux disk rules against a fake `/sys` |
 | `tests/VideoLoop.Prep.Tests` | Tests for the clip preparation tool that need no ffmpeg |
-| `deploy/` | The systemd service, HDMI sound setting, installer and publish scripts for the Pi, the first-boot script (baked into the image), and `build-image.sh`, which builds the SD card image and its manifest |
+| `deploy/` | The systemd service, HDMI sound setting, installer and publish scripts for the Pi, the first-boot script and boot-2 overlay check (baked into the image), the journal setting, `build-image.sh`, which builds the SD card image and its manifest, and `base-image.env`, which pins the Raspberry Pi OS image it starts from |
 | `.github/workflows/ci.yml` | Builds (warnings are errors), tests and shellchecks every pull request and every push to `main` |
-| `.github/workflows/image.yml` | Tests, then builds the SD card image and attaches it with its `.sha256` and `.manifest.txt` to a release when an `image-vX.Y.Z` tag on a `main` commit is pushed |
+| `.github/workflows/image.yml` | Tests, then builds the SD card image and attaches it with its `.sha256` and `.manifest.txt` to a release (with a signed build attestation) when an `image-vX.Y.Z` tag on a `main` commit is pushed |
+| `.github/dependabot.yml` | Weekly updates for the workflows' actions, which are pinned by commit SHA |
 | `Directory.Build.props` | Shared build settings: style rules as warnings, and the version (`0.1.0`) stamped with the git commit (`0.1.0+<commit>`, `-dirty` for uncommitted changes), which the host logs and the imager records on every card |
 | `global.json` | Pins the .NET SDK to the 11.0 band (any newer 11.0 feature release is used) |
 | `out/` | Not in git: local output, such as clips made by Prep (`out/loop.mkv`), `out/cards/`, the imager's record of every card written, and `out/cache/`, its downloaded images |
