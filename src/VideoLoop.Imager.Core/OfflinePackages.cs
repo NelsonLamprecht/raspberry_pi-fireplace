@@ -15,13 +15,15 @@ public sealed record DebPackage(
     bool Essential,
     string Depends,
     string PreDepends,
-    string Provides)
+    string Provides,
+    string Source)
 {
     public string Url => Repository.TrimEnd('/') + "/" + Filename;
 
     /// <summary>
-    /// Packages every Debian-based system already has: Essential ones and the "required" and "important"
-    /// priorities. Raspberry Pi OS Lite contains all of them, so they are not copied to the card.
+    /// Packages every Debian-based system normally has: Essential ones and the "required" and "important"
+    /// priorities. Only used as a guess when the image's real package list is not available; it is wrong
+    /// when the repositories have moved on and mpv needs a newer version of one of them.
     /// </summary>
     public bool InBaseSystem => Essential || Priority is "required" or "important";
 }
@@ -55,7 +57,14 @@ public static class OfflinePackages
     private const string Architecture = "arm64";
 
     /// <summary>Downloads the needed .deb files into <paramref name="targetFolder"/> and returns their total size.</summary>
-    public static async Task<long> FetchAsync(string cacheFolder, string targetFolder, CancellationToken cancel)
+    /// <param name="installed">
+    /// The packages on the image (name -> version), or null when unknown; see <see cref="PackageIndex.Resolve"/>.
+    /// </param>
+    public static async Task<long> FetchAsync(
+        string cacheFolder,
+        string targetFolder,
+        IReadOnlyDictionary<string, string>? installed,
+        CancellationToken cancel)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
         var index = new PackageIndex();
@@ -66,7 +75,7 @@ public static class OfflinePackages
             index.Add(baseUrl, text);
         }
 
-        var needed = index.Resolve(Roots);
+        var needed = index.Resolve(Roots, installed);
         var total = needed.Sum(p => p.Size);
         Report.Message($"{needed.Count} packages ({total / 1e6:0} MB) to bundle for an offline install.");
 
@@ -162,7 +171,8 @@ public sealed class PackageIndex
                 fields.GetValueOrDefault("Essential", "no") == "yes",
                 fields.GetValueOrDefault("Depends", ""),
                 fields.GetValueOrDefault("Pre-Depends", ""),
-                fields.GetValueOrDefault("Provides", ""));
+                fields.GetValueOrDefault("Provides", ""),
+                SourceName(fields.GetValueOrDefault("Source", ""), name));
 
             Bucket(byName, name).Add(package);
             foreach (var provided in SplitList(package.Provides))
@@ -173,20 +183,31 @@ public sealed class PackageIndex
     }
 
     /// <summary>
-    /// Every package needed to install <paramref name="roots"/>, apart from the base system, following
-    /// Depends and Pre-Depends (not Recommends: the install uses --no-install-recommends). For each
-    /// dependency the newest version that satisfies it is chosen; for "a | b" the first alternative that
-    /// exists is used, as apt does.
+    /// Every package needed to install <paramref name="roots"/> on an image, following Depends and Pre-Depends
+    /// (not Recommends: the install uses --no-install-recommends). For each dependency the newest version that
+    /// satisfies it is chosen; for "a | b" the first alternative that exists is used, as apt does.
     /// </summary>
-    public List<DebPackage> Resolve(IEnumerable<string> roots)
+    /// <param name="roots">The packages to install.</param>
+    /// <param name="installed">
+    /// What the image already has (name -> version, from its package list). A dependency the installed version
+    /// satisfies needs nothing; anything else is bundled, including newer versions of installed packages and
+    /// their same-source siblings. When null the image's contents are guessed instead: every
+    /// <see cref="DebPackage.InBaseSystem"/> package is assumed present and new enough, which can be wrong.
+    /// </param>
+    public List<DebPackage> Resolve(IEnumerable<string> roots, IReadOnlyDictionary<string, string>? installed = null)
     {
         var chosen = new Dictionary<string, DebPackage>(StringComparer.Ordinal);
         var queue = new Queue<DebPackage>();
+
+        // Source package name -> the installed binary packages built from it. Built on first use, because it
+        // is only needed when an installed package has to be upgraded.
+        Dictionary<string, List<string>>? installedBySource = null;
+
         foreach (var root in roots)
         {
             var package = Newest(root, null, null)
                 ?? throw new InvalidOperationException($"Package '{root}' is in none of the repositories.");
-            Enqueue(package);
+            Choose(package);
         }
 
         while (queue.Count > 0)
@@ -206,10 +227,21 @@ public sealed class PackageIndex
                         break;
                     }
 
+                    // Already on the image at a good enough version: apt leaves it alone, so bundle nothing.
+                    // Only an exact name match counts; a virtual name provided by an installed package is
+                    // resolved from the repositories like any other, which at worst bundles one spare package.
+                    if (installed is not null &&
+                        installed.TryGetValue(atom.Name, out var installedVersion) &&
+                        (atom.Op is null || DebVersion.Satisfies(installedVersion, atom.Op, atom.Version!)))
+                    {
+                        satisfied = true;
+                        break;
+                    }
+
                     var candidate = Newest(atom.Name, atom.Op, atom.Version) ?? Provider(atom, chosen);
                     if (candidate is not null)
                     {
-                        Enqueue(candidate);
+                        Choose(candidate);
                         satisfied = true;
                         break;
                     }
@@ -223,17 +255,88 @@ public sealed class PackageIndex
         }
 
         return chosen.Values
-            .Where(p => !p.InBaseSystem)
+            .Where(p => installed is null ? !p.InBaseSystem : !IsInstalledExactly(p))
             .OrderBy(p => p.Name, StringComparer.Ordinal)
             .ToList();
 
-        void Enqueue(DebPackage package)
+        // Picks a package and, when it upgrades one the image has, its installed same-source siblings too.
+        void Choose(DebPackage package)
+        {
+            if (!Enqueue(package))
+            {
+                return;
+            }
+
+            if (installed is null || !installed.TryGetValue(package.Name, out var current) ||
+                DebVersion.Compare(package.Version, current) <= 0)
+            {
+                return;
+            }
+
+            // Binaries built from one source usually depend on each other with exact versions (libsystemd0 and
+            // systemd, libc6 and libc-bin, libssl3t64 and openssl), so upgrading one means apt must upgrade the
+            // installed others as well, and their .debs have to be on the card too.
+            installedBySource ??= GroupInstalledBySource(installed);
+            if (!installedBySource.TryGetValue(package.Source, out var siblings))
+            {
+                return;
+            }
+
+            foreach (var sibling in siblings)
+            {
+                var newest = Newest(sibling, null, null);
+                if (newest is not null && DebVersion.Compare(newest.Version, installed[sibling]) > 0)
+                {
+                    Choose(newest);
+                }
+            }
+        }
+
+        bool Enqueue(DebPackage package)
         {
             if (chosen.TryAdd(package.Name, package))
             {
                 queue.Enqueue(package);
+                return true;
+            }
+
+            return false;
+        }
+
+        bool IsInstalledExactly(DebPackage package)
+        {
+            return installed!.TryGetValue(package.Name, out var version) && DebVersion.Compare(version, package.Version) == 0;
+        }
+    }
+
+    /// <summary>
+    /// Groups the installed packages by the source package the repositories say they are built from. The newest
+    /// repository version's Source is used; an installed package no repository knows is left out.
+    /// </summary>
+    private Dictionary<string, List<string>> GroupInstalledBySource(IReadOnlyDictionary<string, string> installed)
+    {
+        var bySource = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var name in installed.Keys.Order(StringComparer.Ordinal))
+        {
+            var newest = Newest(name, null, null);
+            if (newest is not null)
+            {
+                Bucket(bySource, newest.Source).Add(name);
             }
         }
+
+        return bySource;
+    }
+
+    /// <summary>
+    /// The source package name from a "Source:" field, which may carry a version ("glibc (2.41-12)") when the
+    /// binary's version differs from the source's. A missing field means the source has the binary's own name.
+    /// </summary>
+    private static string SourceName(string field, string packageName)
+    {
+        var paren = field.IndexOf('(');
+        var name = (paren >= 0 ? field[..paren] : field).Trim();
+        return name.Length == 0 ? packageName : name;
     }
 
     private DebPackage? Newest(string name, string? op, string? version)
@@ -347,7 +450,7 @@ public sealed class PackageIndex
         return fields;
     }
 
-    private static List<DebPackage> Bucket(Dictionary<string, List<DebPackage>> map, string key)
+    private static List<T> Bucket<T>(Dictionary<string, List<T>> map, string key)
     {
         if (!map.TryGetValue(key, out var list))
         {

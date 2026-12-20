@@ -12,13 +12,18 @@ namespace VideoLoop.Imager;
 /// <param name="ExtractSha256">SHA-256 of the uncompressed image, when known, checked while writing.</param>
 /// <param name="ReleaseDate">Release date as published, for display.</param>
 /// <param name="InitFormat">How the image configures itself on first boot. "cloudinit-rpi" for Trixie.</param>
+/// <param name="DownloadUrl">
+/// Where the image was downloaded from, or null for a local file. Raspberry Pi publishes the image's package list
+/// next to it, so this is how the package list is found.
+/// </param>
 public sealed record OsImageInfo(
     string Name,
     string CompressedPath,
     long ExtractSize,
     string? ExtractSha256,
     string ReleaseDate,
-    string InitFormat);
+    string InitFormat,
+    string? DownloadUrl = null);
 
 /// <summary>
 /// Finds and downloads Raspberry Pi OS Lite 64-bit. It reads the same catalogue that the official
@@ -63,19 +68,17 @@ public static class OsImage
         var fileName = Path.GetFileName(new Uri(entry.Url!).LocalPath);
         var path = Path.Combine(settings.CacheFolder, fileName);
 
-        if (File.Exists(path) && await Sha256OfFileAsync(path, cancel) == entry.ImageDownloadSha256)
+        if (File.Exists(path) && await IsCompleteAsync(path, entry, cancel))
         {
             Report.Message($"Using the cached {fileName}.");
         }
         else
         {
             await DownloadAsync(http, entry.Url!, path, entry.ImageDownloadSize, cancel);
-            var actual = await Sha256OfFileAsync(path, cancel);
-            if (entry.ImageDownloadSha256 is not null && actual != entry.ImageDownloadSha256)
+            if (!await IsCompleteAsync(path, entry, cancel))
             {
                 File.Delete(path);
-                throw new InvalidDataException(
-                    $"The download is damaged (SHA-256 {actual}, expected {entry.ImageDownloadSha256}). Run again to retry.");
+                throw new InvalidDataException("The download is damaged or incomplete. Run again to retry.");
             }
         }
 
@@ -85,7 +88,8 @@ public static class OsImage
             entry.ExtractSize,
             entry.ExtractSha256,
             entry.ReleaseDate ?? "",
-            entry.InitFormat ?? "");
+            entry.InitFormat ?? "",
+            entry.Url);
     }
 
     /// <summary>Opens the image for reading, decompressing on the fly when it is an .xz.</summary>
@@ -124,6 +128,21 @@ public static class OsImage
         }
 
         File.Move(partial, path, overwrite: true);
+    }
+
+    /// <summary>
+    /// True when the file on disk is the whole download the catalogue describes. The current catalogue lists the
+    /// download's size but not its checksum, so the size is the check; a checksum is used too when one is given.
+    /// Either way the unpacked image is compared with the published extract_sha256 when it is written to the card.
+    /// </summary>
+    private static async Task<bool> IsCompleteAsync(string path, CatalogueEntry entry, CancellationToken cancel)
+    {
+        if (entry.ImageDownloadSize > 0 && new FileInfo(path).Length != entry.ImageDownloadSize)
+        {
+            return false;
+        }
+
+        return entry.ImageDownloadSha256 is null || await Sha256OfFileAsync(path, cancel) == entry.ImageDownloadSha256;
     }
 
     internal static async Task<string> Sha256OfFileAsync(string path, CancellationToken cancel)

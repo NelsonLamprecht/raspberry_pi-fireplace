@@ -82,9 +82,13 @@ public abstract class DiskPlatform
         return fresh;
     }
 
+    /// <summary>SHA-256 of each 4 MiB piece of the last write, so a failed read-back can say where the card differs.</summary>
+    private readonly List<byte[]> _chunkHashes = [];
+
     /// <summary>Writes the image to the whole disk. Returns the SHA-256 and length of what was written.</summary>
     public (string Sha256, long Length) Write(DiskInfo disk, Stream image, long expectedLength, CancellationToken cancel)
     {
+        _chunkHashes.Clear();
         using var target = OpenForWrite(disk);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[ChunkBytes];
@@ -104,6 +108,7 @@ public abstract class DiskPlatform
             }
 
             hash.AppendData(buffer, 0, filled);
+            _chunkHashes.Add(SHA256.HashData(buffer.AsSpan(0, filled)));
 
             // Pad a short last piece with zeros to a whole sector. Raspberry Pi images are always a whole
             // number of sectors, so in practice this never happens.
@@ -126,6 +131,7 @@ public abstract class DiskPlatform
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[ChunkBytes];
         long done = 0;
+        long firstBad = -1;
         while (done < length)
         {
             cancel.ThrowIfCancellationRequested();
@@ -140,11 +146,22 @@ public abstract class DiskPlatform
             }
 
             hash.AppendData(buffer, 0, want);
+            var index = (int)(done / ChunkBytes);
+            if (index < _chunkHashes.Count && !SHA256.HashData(buffer.AsSpan(0, want)).AsSpan().SequenceEqual(_chunkHashes[index]) && firstBad < 0)
+            {
+                firstBad = done;
+            }
+
             done += want;
             Report.Progress("Verify", done, length);
         }
 
         Report.ProgressDone();
+        if (firstBad >= 0)
+        {
+            Report.Warning($"The card first differs from what was written in the 4 MiB piece starting {firstBad / 1_048_576} MiB into the image.");
+        }
+
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 

@@ -9,8 +9,18 @@ public sealed class ImagerJob(ImagerSettings settings)
     /// <summary>The solution file marks the repository root, which relative paths in the settings start from.</summary>
     private const string SolutionFile = "VideoLoop.slnx";
 
-    /// <summary>Files from the publish folder the Pi cannot do without.</summary>
-    private static readonly string[] RequiredPublishFiles = ["VideoLoopHost", "install.sh", "videoloop.service", "asound.conf"];
+    /// <summary>
+    /// Files taken from the publish folder. Only the built program: everything else in that folder is a copy of
+    /// a source file, and a copy that is days old silently puts old scripts on the card (it happened: a stale
+    /// firstboot.sh looked for loop.mp4 after the video had been renamed video.mkv, so nothing was installed).
+    /// </summary>
+    private static readonly string[] RequiredPublishFiles = ["VideoLoopHost"];
+
+    /// <summary>
+    /// Scripts copied straight from the repository's deploy/ folder. They are source files, not build output,
+    /// so the repository's copy is always the current one.
+    /// </summary>
+    private static readonly string[] RequiredDeployFiles = ["install.sh", "videoloop.service", "firstboot.sh"];
 
     /// <summary>Name the video gets on the card; install.sh installs it as /opt/videoloop/video.mkv.</summary>
     private const string VideoNameOnCard = "video.mkv";
@@ -43,10 +53,17 @@ public sealed class ImagerJob(ImagerSettings settings)
                 Directory.Delete(debFolder, recursive: true);
             }
 
-            await OfflinePackages.FetchAsync(Settings.CacheFolder, debFolder, cancel);
+            // The image's real package list, so the bundle holds exactly what apt on the Pi will need. Without it
+            // (null) the bundle falls back to assuming the base system is complete and new enough, which failed on
+            // a real Pi: mpv's dependencies needed newer versions of packages the image already had.
+            var installed = await InstalledPackages.LoadAsync(Image, Settings.CacheFolder, cancel);
+            await OfflinePackages.FetchAsync(Settings.CacheFolder, debFolder, installed, cancel);
             Payload = Payload with { DebFolder = debFolder };
         }
     }
+
+    /// <summary>Room kept on the boot partition beyond the player files: the OS's own boot files (about 70 MB) plus a margin.</summary>
+    private const long BootHeadroomBytes = 200L * 1024 * 1024;
 
     /// <summary>Erases <paramref name="chosen"/>, writes the OS, checks it and adds the player and first-boot files.</summary>
     public void WriteCard(DiskInfo chosen, CardAnswers answers, CancellationToken cancel)
@@ -64,19 +81,30 @@ public sealed class ImagerJob(ImagerSettings settings)
 
         // Look again right before erasing: the card may have been swapped since it was picked.
         var disk = platform.Refresh(chosen, Settings);
-        if (Image.ExtractSize > disk.SizeBytes)
-        {
-            throw new InvalidOperationException($"The image needs {Image.ExtractSize / 1e9:0.0} GB but the card is {disk.SizeBytes / 1e9:0.0} GB.");
-        }
 
         string sha;
         long length;
+        string sourceSha;
         using (var source = OsImage.OpenUncompressed(Image))
+        using (var layout = new ExpandedImage(source, Payload.TotalBytes() + BootHeadroomBytes))
         {
-            (sha, length) = platform.Write(disk, source, Image.ExtractSize, cancel);
+            // The stock boot partition (about 512 MB) is too small for the video, so it is made bigger on the way.
+            if (layout.AddedBytes > 0)
+            {
+                Report.Message($"Enlarging the boot partition by {layout.AddedBytes / 1_048_576} MiB to fit the player files.");
+            }
+
+            var imageBytes = Image.ExtractSize == 0 ? 0 : Image.ExtractSize + layout.AddedBytes;
+            if (imageBytes > disk.SizeBytes)
+            {
+                throw new InvalidOperationException($"The image needs {imageBytes / 1e9:0.0} GB but the card is {disk.SizeBytes / 1e9:0.0} GB.");
+            }
+
+            (sha, length) = platform.Write(disk, layout, imageBytes, cancel);
+            sourceSha = layout.SourceSha256;
         }
 
-        if (Image.ExtractSha256 is not null && sha != Image.ExtractSha256)
+        if (Image.ExtractSha256 is not null && sourceSha != Image.ExtractSha256)
         {
             throw new InvalidDataException("The image decompressed to different bytes than Raspberry Pi published. Delete the cached image and try again.");
         }
@@ -136,14 +164,34 @@ public sealed class ImagerJob(ImagerSettings settings)
 
     public string SuggestHostname(int cardNumber)
     {
-        return Settings.HostnamePattern.Replace("{n}", cardNumber.ToString());
+        return ExpandHostname(Settings.HostnamePattern, cardNumber);
+    }
+
+    /// <summary>
+    /// Expands a hostname pattern: {n} becomes the card number, each {rand} becomes 4 random characters from a-z0-9.
+    /// </summary>
+    public static string ExpandHostname(string pattern, int cardNumber)
+    {
+        const string alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+        var result = pattern.Replace("{n}", cardNumber.ToString());
+        while (result.Contains("{rand}", StringComparison.Ordinal))
+        {
+            var index = result.IndexOf("{rand}", StringComparison.Ordinal);
+            var random = System.Security.Cryptography.RandomNumberGenerator.GetString(alphabet, 4);
+            result = string.Concat(result.AsSpan(0, index), random, result.AsSpan(index + 6));
+        }
+        return result;
     }
 
     private Payload BuildPayload()
     {
         var root = FindRepositoryRoot();
         var publish = Path.GetFullPath(Settings.PublishFolder, root);
+        var deploy = Path.Combine(root, "deploy");
+        var hostSource = Path.Combine(root, "src", "VideoLoop.Host");
         var video = Path.GetFullPath(Settings.VideoPath, root);
+
+        // The built program is the one thing that has to come from the publish folder.
         foreach (var name in RequiredPublishFiles)
         {
             if (!File.Exists(Path.Combine(publish, name)))
@@ -152,37 +200,72 @@ public sealed class ImagerJob(ImagerSettings settings)
             }
         }
 
+        // The scripts always come from deploy/, never from the publish folder, so an old build cannot
+        // put old scripts on the card.
+        foreach (var name in RequiredDeployFiles)
+        {
+            var path = Path.Combine(deploy, name);
+            if (!File.Exists(path))
+            {
+                throw new FileNotFoundException($"{name} is missing from the repository: {path}", path);
+            }
+        }
+
+        // publish only copies appsettings.json verbatim, so the source copy is the same file without the risk
+        // of being out of date.
+        var appSettings = Path.Combine(hostSource, "appsettings.json");
+        if (!File.Exists(appSettings))
+        {
+            throw new FileNotFoundException($"appsettings.json is missing from the repository: {appSettings}", appSettings);
+        }
+
         if (!File.Exists(video))
         {
             throw new FileNotFoundException($"Video not found: {video}");
         }
 
-        // firstboot.sh is copied by the publish scripts; fall back to the repository's copy.
-        var firstBoot = Path.Combine(publish, "firstboot.sh");
-        if (!File.Exists(firstBoot))
-        {
-            firstBoot = Path.Combine(root, "deploy", "firstboot.sh");
-        }
+        WarnIfPublishIsStale(publish, hostSource);
 
-        if (!File.Exists(firstBoot))
-        {
-            throw new FileNotFoundException("firstboot.sh not found in the publish folder or deploy/.");
-        }
-
-        var appSettings = Path.Combine(publish, "appsettings.json");
-        if (!File.Exists(appSettings))
-        {
-            appSettings = Path.Combine(root, "src", "VideoLoop.Host", "appsettings.json");
-        }
-
-        // asound.conf and appsettings.json are generated from the settings, so only the rest is copied.
+        // asound.conf is generated from the settings and appsettings.json is rewritten from them, so neither
+        // is in this list.
         var files = RequiredPublishFiles
-            .Where(n => n != "asound.conf")
             .Select(n => (Path.Combine(publish, n), n))
-            .Append((firstBoot, "firstboot.sh"))
+            .Concat(RequiredDeployFiles.Select(n => (Path.Combine(deploy, n), n)))
             .Append((video, VideoNameOnCard))
             .ToList();
         return new Payload(files, appSettings, null);
+    }
+
+    /// <summary>
+    /// Warns when the host's source changed after the Pi program was last built. The program still comes from
+    /// the publish folder, so a forgotten rebuild would put old player code on the card. Only a warning: the
+    /// timestamps can be wrong (a fresh checkout touches every file) and the old build may be what is wanted.
+    /// </summary>
+    private static void WarnIfPublishIsStale(string publish, string hostSource)
+    {
+        if (!Directory.Exists(hostSource))
+        {
+            return;
+        }
+
+        var built = File.GetLastWriteTimeUtc(Path.Combine(publish, "VideoLoopHost"));
+        var extensions = new[] { ".cs", ".csproj", ".json" };
+
+        // bin/ and obj/ hold build output, which is always newer than the last publish and says nothing.
+        var newer = Directory.EnumerateFiles(hostSource, "*", SearchOption.AllDirectories)
+            .Where(f => extensions.Contains(Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+            .Where(f => !IsUnderBuildOutput(Path.GetRelativePath(hostSource, f)))
+            .FirstOrDefault(f => File.GetLastWriteTimeUtc(f) > built);
+        if (newer is not null)
+        {
+            Report.Warning($"The Pi program in {publish} is older than its source ({Path.GetFileName(newer)} changed since). Run deploy/publish.ps1 (or publish.sh) again.");
+        }
+    }
+
+    private static bool IsUnderBuildOutput(string relativePath)
+    {
+        var first = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+        return first.Equals("bin", StringComparison.OrdinalIgnoreCase) || first.Equals("obj", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string FindRepositoryRoot()

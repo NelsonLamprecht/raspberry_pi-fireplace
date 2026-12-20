@@ -33,7 +33,7 @@ public sealed class ImagerSettings
     // ---------------------------------------------------------------- what goes on the card
 
     /// <summary>
-    /// The folder made by deploy\publish.ps1 (VideoLoopHost, install.sh, videoloop.service, asound.conf, appsettings.json).
+    /// The folder made by deploy\publish.ps1. Only the built VideoLoopHost is taken from it; the scripts come from deploy/.
     /// Relative paths are taken from the repository root, found by walking up from the current folder.
     /// </summary>
     public string PublishFolder { get; set; } = "artifacts/pi";
@@ -44,10 +44,10 @@ public sealed class ImagerSettings
     // ---------------------------------------------------------------- identity
 
     /// <summary>
-    /// Hostname pattern. {n} becomes the card number, so "videoloop-{n}" gives videoloop-1, videoloop-2, ...
-    /// The imager suggests the next number for each card and lets you change it.
+    /// Hostname pattern. {rand} becomes 4 random letters/digits (videoloop-k3x9) and {n} becomes the card number
+    /// ("box-{n}" gives box-1, box-2, ...). A new name is suggested for every card; you can still type your own.
     /// </summary>
-    public string HostnamePattern { get; set; } = "videoloop-{n}";
+    public string HostnamePattern { get; set; } = "videoloop-{rand}";
 
     /// <summary>The login account created on first boot (the player itself runs as its own "videoloop" user).</summary>
     public string UserName { get; set; } = "pi";

@@ -5,7 +5,7 @@
   "VerifyAfterWrite": true,
   "PublishFolder": "artifacts/pi",
   "VideoPath": "video.mkv",
-  "HostnamePattern": "videoloop-{n}",
+  "HostnamePattern": "videoloop-{rand}",
   "UserName": "pi",
   "AskForPassword": false,
   "EnableSsh": true,
