@@ -21,6 +21,10 @@ namespace VideoLoop.Imager;
 /// <param name="ReleaseTag">The GitHub release tag the image came from, or null when it did not come from a release.</param>
 /// <param name="CompressedSha256">SHA-256 of the file as written from (the .img.xz, or a plain .img).</param>
 /// <param name="ImageCommit">The git commit the image was built from, from its manifest, or null.</param>
+/// <param name="Sha256Verified">
+/// True when the image file was checked against a published .sha256 before writing; false only for an
+/// <see cref="ImagerSettings.ImagePath"/> image without one, written because of --allow-unverified.
+/// </param>
 public sealed record OsImageInfo(
     string Name,
     string CompressedPath,
@@ -31,13 +35,14 @@ public sealed record OsImageInfo(
     string? DownloadUrl = null,
     string? ReleaseTag = null,
     string? CompressedSha256 = null,
-    string? ImageCommit = null);
+    string? ImageCommit = null,
+    bool Sha256Verified = true);
 
 /// <summary>
 /// Finds the image to write: by default the newest prebuilt Video Loop image (Raspberry Pi OS Trixie with mpv and
 /// the player already installed) attached to this repository's GitHub releases, or the release pinned with
 /// ImageTag, downloaded once into the cache and checked against the .sha256 published next to it. A local file or
-/// any http(s) URL can be given instead. The "&lt;image&gt;.manifest.txt" published with the image, when there is
+/// an https:// URL can be given instead; it must have a .sha256 next to it too, unless --allow-unverified. The "&lt;image&gt;.manifest.txt" published with the image, when there is
 /// one, supplies the uncompressed size and SHA-256 and the commit the image was built from.
 /// </summary>
 public static class OsImage
@@ -66,30 +71,57 @@ public static class OsImage
         // GitHub's API refuses requests without a User-Agent.
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("videoloop-imager", null));
 
+        if (settings.AllowUnverifiedImage && configured.Length == 0)
+        {
+            Report.Warning("--allow-unverified has no effect here: a release image is always checked against its .sha256.");
+        }
+
         if (IsHttpUrl(configured))
         {
-            return await FromUrlAsync(http, configured, CacheFolderOf(settings), cancel);
+            // Plain http can be changed on the way by anyone on the network path, and the .sha256 fetched next to
+            // it just as easily, so the check would prove nothing.
+            if (!IsHttpsUrl(configured))
+            {
+                throw new ArgumentException($"Only https:// image URLs are accepted (got {configured}). Use the https address, or download the file and pass its path.");
+            }
+
+            return await FromUrlAsync(http, configured, CacheFolderOf(settings), settings.AllowUnverifiedImage, cancel);
         }
 
         if (configured.Length > 0)
         {
-            return await FromLocalFileAsync(configured, cancel);
+            return await FromLocalFileAsync(configured, settings.AllowUnverifiedImage, cancel);
         }
 
         return await FromReleasesAsync(http, settings, cancel);
     }
 
-    /// <summary>True for an absolute http:// or https:// address.</summary>
+    /// <summary>True for an absolute http:// or https:// address (so it is treated as an address, not a file path).</summary>
     public static bool IsHttpUrl(string text)
     {
         return Uri.TryCreate(text, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
     }
 
+    /// <summary>True for an absolute https:// address, the only kind of image URL that is accepted.</summary>
+    public static bool IsHttpsUrl(string text)
+    {
+        return Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps;
+    }
+
+    /// <summary>The error for an image with no .sha256, pointing at the way out.</summary>
+    private static InvalidDataException NoChecksum(string checksumName)
+    {
+        return new InvalidDataException(
+            $"There is no {checksumName} for the image, so it cannot be checked before writing. Put the image's .sha256 next to it, " +
+            "or pass --allow-unverified to write it anyway (recorded in each card's provenance.json).");
+    }
+
     /// <summary>
-    /// A file on this PC. It is assumed to be a current (Trixie, cloud-init) image. When "&lt;file&gt;.sha256" sits
-    /// next to it the file is checked against it; either way the card is read back and compared with what was written.
+    /// A file on this PC. It is assumed to be a current (Trixie, cloud-init) image. It is checked against
+    /// "&lt;file&gt;.sha256" next to it; without one it is refused unless <paramref name="allowUnverified"/>. Either way
+    /// the card is read back and compared with what was written.
     /// </summary>
-    private static async Task<OsImageInfo> FromLocalFileAsync(string configured, CancellationToken cancel)
+    private static async Task<OsImageInfo> FromLocalFileAsync(string configured, bool allowUnverified, CancellationToken cancel)
     {
         var local = Path.GetFullPath(configured);
         if (!File.Exists(local))
@@ -100,7 +132,8 @@ public static class OsImage
         var fileName = Path.GetFileName(local);
         var checksumFile = local + ".sha256";
         string sha;
-        if (File.Exists(checksumFile))
+        var verified = File.Exists(checksumFile);
+        if (verified)
         {
             var expected = ReleaseImage.ParseSha256File(await File.ReadAllTextAsync(checksumFile, cancel), fileName);
             sha = await VerifyAsync(local, expected, deleteOnMismatch: false, cancel);
@@ -108,7 +141,12 @@ public static class OsImage
         }
         else
         {
-            Report.Warning($"No {Path.GetFileName(checksumFile)} next to the image, so it cannot be checked before writing.");
+            if (!allowUnverified)
+            {
+                throw NoChecksum(Path.GetFileName(checksumFile));
+            }
+
+            Report.Warning($"--allow-unverified: no {Path.GetFileName(checksumFile)} next to the image, so it is written unchecked.");
 
             // Still recorded in each card's provenance.json, so the card can be traced to these exact bytes.
             sha = await Sha256OfFileAsync(local, cancel);
@@ -116,13 +154,9 @@ public static class OsImage
 
         var manifestFile = local + ".manifest.txt";
         var manifest = File.Exists(manifestFile) ? ReadManifest(await File.ReadAllTextAsync(manifestFile, cancel), fileName, sha) : null;
-        return WithManifest(new OsImageInfo(fileName, local, 0, null, "local file", CloudInitFormat, CompressedSha256: sha), manifest);
+        return WithManifest(new OsImageInfo(fileName, local, 0, null, "local file", CloudInitFormat, CompressedSha256: sha, Sha256Verified: verified), manifest);
     }
 
-    /// <summary>
-    /// Any http(s) address. Downloaded into the cache under the name at the end of the URL, then checked against
-    /// "&lt;url&gt;.sha256" when the server has one.
-    /// </summary>
     /// <summary>
     /// The full path of the download cache: <see cref="ImagerSettings.CacheFolder"/> as given when it is absolute,
     /// otherwise taken from the repository root (out/cache by default), so the cache never lands in the user
@@ -133,7 +167,11 @@ public static class OsImage
         return Path.GetFullPath(settings.CacheFolder, ImagerJob.FindRepositoryRoot());
     }
 
-    private static async Task<OsImageInfo> FromUrlAsync(HttpClient http, string url, string cacheFolder, CancellationToken cancel)
+    /// <summary>
+    /// An https:// address. Downloaded into the cache under the name at the end of the URL, then checked against
+    /// "&lt;url&gt;.sha256"; when the server has none it is refused unless <paramref name="allowUnverified"/>.
+    /// </summary>
+    private static async Task<OsImageInfo> FromUrlAsync(HttpClient http, string url, string cacheFolder, bool allowUnverified, CancellationToken cancel)
     {
         var fileName = Path.GetFileName(new Uri(url).LocalPath);
         if (fileName.Length == 0)
@@ -141,15 +179,21 @@ public static class OsImage
             throw new ArgumentException($"The image URL does not end in a file name: {url}");
         }
 
+        // Ask for the checksum first, so a URL without one is refused before a long download.
+        var checksum = await GetOptionalStringAsync(http, url + ".sha256", cancel);
+        if (checksum is null && !allowUnverified)
+        {
+            throw NoChecksum($"{fileName}.sha256 on the server");
+        }
+
         Directory.CreateDirectory(cacheFolder);
         var path = Path.Combine(cacheFolder, fileName);
         await DownloadAsync(http, url, path, 0, cancel);
 
         string sha;
-        var checksum = await GetOptionalStringAsync(http, url + ".sha256", cancel);
         if (checksum is null)
         {
-            Report.Warning($"There is no {fileName}.sha256 on the server, so the download cannot be checked.");
+            Report.Warning($"--allow-unverified: there is no {fileName}.sha256 on the server, so the download is written unchecked.");
 
             // Still recorded in each card's provenance.json, so the card can be traced to these exact bytes.
             sha = await Sha256OfFileAsync(path, cancel);
@@ -163,7 +207,7 @@ public static class OsImage
 
         var manifestText = await GetOptionalStringAsync(http, url + ".manifest.txt", cancel);
         var manifest = manifestText is null ? null : ReadManifest(manifestText, fileName, sha);
-        return WithManifest(new OsImageInfo(fileName, path, 0, null, "downloaded", CloudInitFormat, url, CompressedSha256: sha), manifest);
+        return WithManifest(new OsImageInfo(fileName, path, 0, null, "downloaded", CloudInitFormat, url, CompressedSha256: sha, Sha256Verified: checksum is not null), manifest);
     }
 
     /// <summary>The text at <paramref name="url"/>, or null when the server says it does not exist (404).</summary>

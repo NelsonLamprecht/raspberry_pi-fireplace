@@ -61,7 +61,7 @@ internal sealed partial class WindowsDisks : DiskPlatform
         // on which GetRelated (used to find the drive letters) throws "Operation is not valid due to the
         // current state of the object".
         using var search = new ManagementObjectSearcher(
-            "SELECT DeviceID, Index, Model, Size, InterfaceType, MediaType FROM Win32_DiskDrive");
+            "SELECT DeviceID, Index, Model, Size, InterfaceType, MediaType, SerialNumber, PNPDeviceID FROM Win32_DiskDrive");
         foreach (ManagementObject drive in search.Get())
         {
             using (drive)
@@ -79,13 +79,19 @@ internal sealed partial class WindowsDisks : DiskPlatform
                 // "External hard disk media" and internal disks "Fixed hard disk media": all refused.
                 var removable = media.Contains("Removable", StringComparison.OrdinalIgnoreCase);
 
+                // Identifies the device for the re-check just before erasing (DiskPlatform.Refresh): the serial
+                // number the drive reports (for a USB card reader usually the reader's, not the card's) and the
+                // Plug and Play instance ID, which is unique per device and port. Either may be empty on some readers.
+                var serial = $"{(drive["SerialNumber"] as string ?? "").Trim()}|{drive["PNPDeviceID"] as string ?? ""}";
+
                 disks.Add(new DiskInfo(
                     number.ToString(),
                     drive["Model"] as string ?? "(unknown model)",
                     size,
                     drive["InterfaceType"] as string ?? "",
                     letters,
-                    DiskRules.Refuse(holdsSystem, removable, size, settings)));
+                    DiskRules.Refuse(holdsSystem, removable, size, settings),
+                    serial));
             }
         }
 

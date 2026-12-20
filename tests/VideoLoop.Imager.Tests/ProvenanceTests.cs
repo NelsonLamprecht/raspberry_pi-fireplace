@@ -334,8 +334,9 @@ public class ProvenanceTests : IDisposable
         Assert.Equal("videoloop-1.0.0.img.xz", (string?)settings["ImagePath"]);
         Assert.Equal("Home", (string?)settings["WifiSsid"]);
 
-        // Every other setting is recorded, so one added later is not forgotten.
-        var expected = typeof(ImagerSettings).GetProperties().Select(p => p.Name).Except(["CacheFolder", "SshPublicKeyFiles"]);
+        // Every other setting is recorded, so one added later is not forgotten. AllowUnverifiedImage is the one
+        // exception: it comes from the command line only (never imager.json) and is recorded under "checks".
+        var expected = typeof(ImagerSettings).GetProperties().Select(p => p.Name).Except(["CacheFolder", "SshPublicKeyFiles", "AllowUnverifiedImage"]);
         Assert.Equal(expected.Order(), settings.Select(p => p.Key).Order());
     }
 

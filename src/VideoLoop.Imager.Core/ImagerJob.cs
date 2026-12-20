@@ -26,6 +26,7 @@ public sealed class ImagerJob(ImagerSettings settings)
     /// <summary>Checks the files and downloads (or finds) the OS image. Touches no disk.</summary>
     public async Task PrepareAsync(CancellationToken cancel)
     {
+        Settings.Check();
         Payload = BuildPayload();
         Video = await VideoFile.ReadAsync(Payload.Files.Single(f => f.Name == VideoNameOnCard).Source, cancel);
         Report.Message($"Video: {Video.FileName}, {Video.SizeBytes} bytes, SHA-256 {Video.Sha256}");

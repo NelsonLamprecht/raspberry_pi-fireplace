@@ -111,6 +111,8 @@ public static class Provenance
             },
             ["checks"] = new JsonObject
             {
+                ["imageSha256Checked"] = image.Sha256Verified,
+                ["unverifiedImageAllowed"] = settings.AllowUnverifiedImage,
                 ["imageMatchedPublishedSha256"] = checks.ImageMatchedPublishedSha256,
                 ["cardReadBackMatched"] = checks.CardReadBackMatched,
                 ["bootPartitionAddedBytes"] = checks.BootPartitionAddedBytes,

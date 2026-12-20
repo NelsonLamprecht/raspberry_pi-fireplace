@@ -39,8 +39,17 @@ internal sealed class MacDisks : DiskPlatform
             var holdsSystem = id == systemDisk || (info.GetValueOrDefault("OSInternalMedia") as bool? ?? false);
             var mounts = MountPointsOf(list, id);
 
+            // Identifies the device for the re-check just before erasing (DiskPlatform.Refresh). diskutil does not
+            // report a hardware serial number (that would need the IORegistry), so this is what it does report:
+            // the disk's UUID (DiskUUID or MediaUUID, when the media has one) and its IORegistry entry name and
+            // device tree path, which change when a different reader or device appears under the same diskN.
+            var serial = string.Join("|",
+                info.GetValueOrDefault("DiskUUID") as string ?? info.GetValueOrDefault("MediaUUID") as string ?? "",
+                info.GetValueOrDefault("IORegistryEntryName") as string ?? "",
+                info.GetValueOrDefault("DeviceTreePath") as string ?? "");
+
             disks.Add(new DiskInfo("/dev/" + id, info.GetValueOrDefault("MediaName") as string ?? "(unknown model)", size, bus,
-                mounts, DiskRules.Refuse(holdsSystem, removable, size, settings)));
+                mounts, DiskRules.Refuse(holdsSystem, removable, size, settings), serial));
         }
 
         return disks;

@@ -67,11 +67,29 @@ public abstract class DiskPlatform
     {
         var fresh = List(settings).FirstOrDefault(d => d.Id == disk.Id)
             ?? throw new IOException($"{disk.Describe()} is no longer there.");
+        return CheckUnchanged(disk, fresh);
+    }
 
+    /// <summary>
+    /// The checks behind <see cref="Refresh"/>: <paramref name="fresh"/> (just listed again) must still be the disk
+    /// that was chosen and confirmed as <paramref name="chosen"/>, and may still be written.
+    /// </summary>
+    internal static DiskInfo CheckUnchanged(DiskInfo chosen, DiskInfo fresh)
+    {
         // Same name but a different size means a different card was put in: never write to it unconfirmed.
-        if (fresh.SizeBytes != disk.SizeBytes)
+        if (fresh.SizeBytes != chosen.SizeBytes)
         {
             throw new IOException("The card changed since it was chosen. Choose it again.");
+        }
+
+        // The same for its serial number or other stable identifier (see DiskInfo.Serial). Compared whenever
+        // either side has one: one empty and the other not also means the device changed. Where the platform
+        // reports none at all (both empty), the size above is all there is to compare. For a USB card reader the
+        // identifier usually belongs to the reader, not the card, so a card swapped within one reader is caught
+        // only by its size; a built-in SD slot on Linux reports the card's own serial.
+        if (fresh.Serial != chosen.Serial)
+        {
+            throw new IOException("The card changed since it was chosen (its serial number or identifier is different). Choose it again.");
         }
 
         if (!fresh.CanWrite)

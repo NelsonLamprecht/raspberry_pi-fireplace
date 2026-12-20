@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace VideoLoop.Imager;
 
@@ -12,10 +14,19 @@ public sealed class ImagerSettings
     // ---------------------------------------------------------------- OS image
 
     /// <summary>
-    /// The image to write: a local .img/.img.xz path or an http(s) URL; empty = newest videoloop image from
+    /// The image to write: a local .img/.img.xz path or an https:// URL; empty = newest videoloop image from
     /// <see cref="ImageRepository"/>'s GitHub releases (cached, and checked against the .sha256 published with it).
+    /// A local file or URL must have a "&lt;image&gt;.sha256" next to it unless <see cref="AllowUnverifiedImage"/>.
     /// </summary>
     public string ImagePath { get; set; } = "";
+
+    /// <summary>
+    /// Write an <see cref="ImagePath"/> image that has no "&lt;image&gt;.sha256" to check it against. Set only by
+    /// the --allow-unverified option, never from imager.json, so skipping the check is always a choice made for
+    /// one run and not a setting left behind. Recorded in each card's provenance.json (checks).
+    /// </summary>
+    [JsonIgnore]
+    public bool AllowUnverifiedImage { get; set; } = false;
 
     /// <summary>
     /// The GitHub repository ("owner/name") whose releases hold the prebuilt Video Loop image (Raspberry Pi OS with
@@ -115,7 +126,12 @@ public sealed class ImagerSettings
 
     // ---------------------------------------------------------------- system
 
-    /// <summary>Install unattended-upgrades so security fixes install by themselves.</summary>
+    /// <summary>
+    /// Install unattended-upgrades so security fixes install by themselves. Needs network, and only makes sense
+    /// with <see cref="ReadOnlyOverlay"/> false: with the overlay on, every update is written to RAM and thrown away
+    /// at the next restart, so the Pi would download the same updates again after every power-on and never keep
+    /// one. The combination is refused (see <see cref="Check"/>).
+    /// </summary>
     public bool AutoUpdates { get; set; } = false;
 
     /// <summary>
@@ -137,6 +153,24 @@ public sealed class ImagerSettings
     /// 64 GB comfortably covers SD cards bought for a Pi; raise it if you use a bigger card.
     /// </summary>
     public int MaxDiskSizeGb { get; set; } = 64;
+
+    // ---------------------------------------------------------------- checking
+
+    /// <summary>
+    /// Throws <see cref="InvalidOperationException"/> for settings that contradict each other, before anything is
+    /// downloaded or written.
+    /// </summary>
+    public void Check()
+    {
+        if (AutoUpdates && ReadOnlyOverlay)
+        {
+            throw new InvalidOperationException(
+                "AutoUpdates is true but so is ReadOnlyOverlay. Automatic updates need network, and with the read-only " +
+                "overlay every update is written to RAM and lost at the next restart, so none would ever be kept. " +
+                "Set AutoUpdates to false (the default), or set ReadOnlyOverlay to false to keep the root file system " +
+                "writable and let updates stay.");
+        }
+    }
 
     // ---------------------------------------------------------------- loading and saving
 
@@ -167,12 +201,14 @@ public sealed class ImagerSettings
     /// <summary>
     /// The top-level keys in <paramref name="json"/> that do not name a setting, in file order. Comment keys
     /// (starting with "//") are left out. Compared case-sensitively, exactly as the JSON reader matches them.
+    /// Properties that are never read from the file ([JsonIgnore], such as <see cref="AllowUnverifiedImage"/>)
+    /// count as unknown, so putting one in imager.json gives a warning instead of being silently ignored.
     /// </summary>
     public static IReadOnlyList<string> UnknownKeys(string json)
     {
         var known = typeof(ImagerSettings)
-            .GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
-            .Where(p => p.CanWrite)
+            .GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanWrite && p.GetCustomAttribute<JsonIgnoreAttribute>() is null)
             .Select(p => p.Name)
             .ToHashSet(StringComparer.Ordinal);
 

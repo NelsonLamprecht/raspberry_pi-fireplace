@@ -4,8 +4,10 @@ using VideoLoop.Imager;
 //
 //   videoloop-imager                         write cards, asking which disk and which hostname for each
 //   videoloop-imager --video clip.mp4        loop this video (overrides VideoPath in the settings)
-//   videoloop-imager --os-image <path|url>   write this .img/.img.xz (a local file or an http(s) URL) instead
-//                                            of the newest Video Loop image from the GitHub releases
+//   videoloop-imager --os-image <path|url>   write this .img/.img.xz (a local file or an https:// URL) instead
+//                                            of the newest Video Loop image from the GitHub releases; it must
+//                                            have a <image>.sha256 next to it
+//   videoloop-imager --allow-unverified      write an --os-image that has no .sha256 (recorded on each card)
 //   videoloop-imager --image-tag image-v1.2.0  write the image from exactly this release (overrides ImageTag)
 //   videoloop-imager --list                  only show the disks and whether each may be written
 //   videoloop-imager --config other.json     use a different settings file (default: imager.json; when given,
@@ -91,6 +93,8 @@ static async Task<int> RunAsync(string[] args, CancellationToken cancel)
     {
         settings.ImageTag = options.ImageTag;
     }
+
+    settings.AllowUnverifiedImage = options.AllowUnverified;
 
     var platform = DiskPlatform.Current;
     if (options.List)
