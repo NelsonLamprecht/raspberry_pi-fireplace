@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace VideoLoop.Imager;
 
@@ -16,23 +17,32 @@ public sealed record DebPackage(
     string Depends,
     string PreDepends,
     string Provides,
-    string Source)
+    string Source,
+    string Control)
 {
     public string Url => Repository.TrimEnd('/') + "/" + Filename;
 
     /// <summary>
+    /// The .deb's file name without the pool path ("pool/main/m/mpv/mpv_0.40.0-3_arm64.deb" gives
+    /// "mpv_0.40.0-3_arm64.deb"). Split on "/" explicitly: repository paths always use forward slashes, and
+    /// Path.GetFileName would also split on "\" on Windows only, so the name could differ between platforms.
+    /// </summary>
+    public string FileName => Filename[(Filename.LastIndexOf('/') + 1)..];
+
+    /// <summary>
     /// Packages every Debian-based system normally has: Essential ones and the "required" and "important"
-    /// priorities. Only used as a guess when the image's real package list is not available; it is wrong
-    /// when the repositories have moved on and mpv needs a newer version of one of them.
+    /// priorities. Informational only: the resolver bundles them too, because the image's copies may be
+    /// older than what mpv's dependencies need.
     /// </summary>
     public bool InBaseSystem => Essential || Priority is "required" or "important";
 }
 
 /// <summary>
-/// Gets mpv (and anything else the player needs) onto the card as .deb files, so the first boot installs
-/// it without any network. Windows has no apt, so this does apt's job in miniature: read the repositories'
-/// package lists, work out every package mpv needs that is not already in the OS, download those files and
-/// check each one's SHA-256 against the list.
+/// Gets mpv (and anything else the player needs) onto the card as a small local package repository, so the
+/// first boot installs it without any network. Windows has no apt, so this does part of apt's job: read the
+/// repositories' package lists, work out the complete set of packages mpv could need, download those files,
+/// check each one's SHA-256 against the list and write a "Packages" index for them. On the Pi, apt reads that
+/// index like any other repository and picks only what it actually needs.
 /// </summary>
 public static class OfflinePackages
 {
@@ -75,6 +85,15 @@ public static class OfflinePackages
             index.Add(baseUrl, text);
         }
 
+        if (installed is null)
+        {
+            // Without the image's package list the same-source upgrades (see PackageIndex.Resolve) cannot be
+            // worked out, so an installed package whose sibling is upgraded may still block the offline install.
+            Report.Warning(
+                "Without the image's package list the bundle holds mpv's full dependency set but not the matching " +
+                "upgrades of other installed packages; the offline install may still be incomplete.");
+        }
+
         var needed = index.Resolve(Roots, installed);
         var total = needed.Sum(p => p.Size);
         Report.Message($"{needed.Count} packages ({total / 1e6:0} MB) to bundle for an offline install.");
@@ -85,7 +104,7 @@ public static class OfflinePackages
         long done = 0;
         foreach (var package in needed)
         {
-            var fileName = Path.GetFileName(package.Filename);
+            var fileName = package.FileName;
             var cached = Path.Combine(debCache, fileName);
             if (!File.Exists(cached) || await OsImage.Sha256OfFileAsync(cached, cancel) != package.Sha256)
             {
@@ -105,7 +124,46 @@ public static class OfflinePackages
         }
 
         Report.ProgressDone();
+
+        // The index apt on the Pi reads to treat the folder as a repository (see firstboot.sh).
+        WritePackagesFile(needed, Path.Combine(targetFolder, PackagesFileName));
         return total;
+    }
+
+    /// <summary>The name apt looks for in a flat repository ("deb [trusted=yes] file:/folder ./").</summary>
+    public const string PackagesFileName = "Packages";
+
+    /// <summary>
+    /// Writes the uncompressed Packages index of a flat repository holding <paramref name="packages"/>' .deb files
+    /// side by side. Each paragraph is the repository's own, so apt sees the same versions, dependencies, sizes
+    /// and SHA-256 sums; only "Filename:" is changed to "./name.deb", relative to the folder the list names.
+    /// No Release file is needed: the list entry is marked [trusted=yes].
+    /// </summary>
+    public static void WritePackagesFile(IEnumerable<DebPackage> packages, string path)
+    {
+        File.WriteAllText(path, PackagesFileText(packages), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    /// <summary>The text of <see cref="WritePackagesFile"/>: paragraphs separated by one blank line, LF line endings.</summary>
+    public static string PackagesFileText(IEnumerable<DebPackage> packages)
+    {
+        var paragraphs = new List<string>();
+        foreach (var package in packages)
+        {
+            var lines = package.Control.Replace("\r\n", "\n").Trim('\n').Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].StartsWith("Filename:", StringComparison.Ordinal))
+                {
+                    lines[i] = "Filename: ./" + package.FileName;
+                }
+            }
+
+            paragraphs.Add(string.Join("\n", lines));
+        }
+
+        // An empty bundle gives an empty file, which apt accepts as a repository with no packages.
+        return paragraphs.Count == 0 ? "" : string.Join("\n\n", paragraphs) + "\n";
     }
 
     /// <summary>
@@ -172,7 +230,8 @@ public sealed class PackageIndex
                 fields.GetValueOrDefault("Depends", ""),
                 fields.GetValueOrDefault("Pre-Depends", ""),
                 fields.GetValueOrDefault("Provides", ""),
-                SourceName(fields.GetValueOrDefault("Source", ""), name));
+                SourceName(fields.GetValueOrDefault("Source", ""), name),
+                paragraph.Trim('\n'));
 
             Bucket(byName, name).Add(package);
             foreach (var provided in SplitList(package.Provides))
@@ -183,111 +242,129 @@ public sealed class PackageIndex
     }
 
     /// <summary>
-    /// Every package needed to install <paramref name="roots"/> on an image, following Depends and Pre-Depends
-    /// (not Recommends: the install uses --no-install-recommends). For each dependency the newest version that
-    /// satisfies it is chosen; for "a | b" the first alternative that exists is used, as apt does.
+    /// Every package to put in the card's local repository for installing <paramref name="roots"/>: the complete
+    /// Depends and Pre-Depends closure (not Recommends: the install uses --no-install-recommends), at the newest
+    /// versions, whether or not the image already has them. For each dependency the newest version that satisfies
+    /// it is chosen; for "a | b" the first alternative that exists is used, as apt does.
     /// </summary>
+    /// <remarks>
+    /// Earlier versions bundled only what seemed to be missing from the image and failed on a real Pi with
+    /// "Unable to fetch some archives": whatever the guess missed was simply not on the card. The bundle is now a
+    /// repository that apt chooses from (see firstboot.sh), so a spare package costs only a little card space and
+    /// is never installed, while a missing one stops the whole offline install. Hence: bundle generously.
+    /// </remarks>
     /// <param name="roots">The packages to install.</param>
     /// <param name="installed">
-    /// What the image already has (name -> version, from its package list). A dependency the installed version
-    /// satisfies needs nothing; anything else is bundled, including newer versions of installed packages and
-    /// their same-source siblings. When null the image's contents are guessed instead: every
-    /// <see cref="DebPackage.InBaseSystem"/> package is assumed present and new enough, which can be wrong.
+    /// What the image already has (name -> version, from its package list), or null when unknown. When known,
+    /// every bundled package the image has at a different version is an upgrade apt may make, and binaries built
+    /// from one source usually depend on each other with exact versions (libsystemd0 and systemd, libc6 and
+    /// libc-bin, libssl3t64 and openssl). So the newest version of every installed package with the same source
+    /// is added too, with its own dependencies, until nothing new turns up. When null that step is skipped.
     /// </param>
     public List<DebPackage> Resolve(IEnumerable<string> roots, IReadOnlyDictionary<string, string>? installed = null)
     {
         var chosen = new Dictionary<string, DebPackage>(StringComparer.Ordinal);
         var queue = new Queue<DebPackage>();
 
-        // Source package name -> the installed binary packages built from it. Built on first use, because it
-        // is only needed when an installed package has to be upgraded.
-        Dictionary<string, List<string>>? installedBySource = null;
-
         foreach (var root in roots)
         {
             var package = Newest(root, null, null)
                 ?? throw new InvalidOperationException($"Package '{root}' is in none of the repositories.");
-            Choose(package);
+            Enqueue(package);
         }
 
-        while (queue.Count > 0)
+        // Source package name -> the installed binary packages built from it. Built on first use.
+        Dictionary<string, List<string>>? installedBySource = null;
+
+        // Bundled packages whose same-source siblings have already been added, so each is looked at once.
+        var siblingsDone = new HashSet<string>(StringComparer.Ordinal);
+
+        while (true)
         {
-            var package = queue.Dequeue();
-            foreach (var group in SplitList(package.PreDepends).Concat(SplitList(package.Depends)))
+            CloseDependencies();
+            if (installed is null)
             {
-                var satisfied = false;
-                foreach (var alternative in group.Split('|', StringSplitOptions.TrimEntries))
+                break;
+            }
+
+            installedBySource ??= GroupInstalledBySource(installed);
+            var added = false;
+            foreach (var package in chosen.Values.OrderBy(p => p.Name, StringComparer.Ordinal).ToList())
+            {
+                // Only an upgrade (or other version change) of an installed package drags its siblings along;
+                // a package the image already has at exactly this version is left alone by apt.
+                if (!installed.TryGetValue(package.Name, out var current) ||
+                    DebVersion.Compare(package.Version, current) == 0)
                 {
-                    var atom = ParseAtom(alternative);
-
-                    // Already chosen, or provided by something already chosen: nothing more to do.
-                    if (chosen.TryGetValue(atom.Name, out var existing) && Matches(existing, atom))
-                    {
-                        satisfied = true;
-                        break;
-                    }
-
-                    // Already on the image at a good enough version: apt leaves it alone, so bundle nothing.
-                    // Only an exact name match counts; a virtual name provided by an installed package is
-                    // resolved from the repositories like any other, which at worst bundles one spare package.
-                    if (installed is not null &&
-                        installed.TryGetValue(atom.Name, out var installedVersion) &&
-                        (atom.Op is null || DebVersion.Satisfies(installedVersion, atom.Op, atom.Version!)))
-                    {
-                        satisfied = true;
-                        break;
-                    }
-
-                    var candidate = Newest(atom.Name, atom.Op, atom.Version) ?? Provider(atom, chosen);
-                    if (candidate is not null)
-                    {
-                        Choose(candidate);
-                        satisfied = true;
-                        break;
-                    }
+                    continue;
                 }
 
-                if (!satisfied)
+                if (!siblingsDone.Add(package.Name))
                 {
-                    throw new InvalidOperationException($"Cannot satisfy '{group}' needed by {package.Name}.");
+                    continue;
                 }
+
+                if (!installedBySource.TryGetValue(package.Source, out var siblings))
+                {
+                    continue;
+                }
+
+                foreach (var sibling in siblings)
+                {
+                    var newest = Newest(sibling, null, null);
+                    if (newest is not null && Enqueue(newest))
+                    {
+                        added = true;
+                    }
+                }
+            }
+
+            // Stable: no new siblings, so no new dependencies to close.
+            if (!added)
+            {
+                break;
             }
         }
 
         return chosen.Values
-            .Where(p => installed is null ? !p.InBaseSystem : !IsInstalledExactly(p))
             .OrderBy(p => p.Name, StringComparer.Ordinal)
             .ToList();
 
-        // Picks a package and, when it upgrades one the image has, its installed same-source siblings too.
-        void Choose(DebPackage package)
+        // Follows Depends and Pre-Depends of everything queued until the set is closed.
+        void CloseDependencies()
         {
-            if (!Enqueue(package))
+            while (queue.Count > 0)
             {
-                return;
-            }
-
-            if (installed is null || !installed.TryGetValue(package.Name, out var current) ||
-                DebVersion.Compare(package.Version, current) <= 0)
-            {
-                return;
-            }
-
-            // Binaries built from one source usually depend on each other with exact versions (libsystemd0 and
-            // systemd, libc6 and libc-bin, libssl3t64 and openssl), so upgrading one means apt must upgrade the
-            // installed others as well, and their .debs have to be on the card too.
-            installedBySource ??= GroupInstalledBySource(installed);
-            if (!installedBySource.TryGetValue(package.Source, out var siblings))
-            {
-                return;
-            }
-
-            foreach (var sibling in siblings)
-            {
-                var newest = Newest(sibling, null, null);
-                if (newest is not null && DebVersion.Compare(newest.Version, installed[sibling]) > 0)
+                var package = queue.Dequeue();
+                foreach (var group in SplitList(package.PreDepends).Concat(SplitList(package.Depends)))
                 {
-                    Choose(newest);
+                    var satisfied = false;
+                    foreach (var alternative in group.Split('|', StringSplitOptions.TrimEntries))
+                    {
+                        var atom = ParseAtom(alternative);
+
+                        // Already chosen at a version that fits: nothing more to do.
+                        if (chosen.TryGetValue(atom.Name, out var existing) && Matches(existing, atom))
+                        {
+                            satisfied = true;
+                            break;
+                        }
+
+                        var candidate = Newest(atom.Name, atom.Op, atom.Version) ?? Provider(atom, chosen);
+                        if (candidate is not null)
+                        {
+                            // A different version of a name already chosen cannot be added (one per name); the
+                            // newest is already there, and the repositories' own dependencies are consistent.
+                            Enqueue(candidate);
+                            satisfied = true;
+                            break;
+                        }
+                    }
+
+                    if (!satisfied)
+                    {
+                        throw new InvalidOperationException($"Cannot satisfy '{group}' needed by {package.Name}.");
+                    }
                 }
             }
         }
@@ -301,11 +378,6 @@ public sealed class PackageIndex
             }
 
             return false;
-        }
-
-        bool IsInstalledExactly(DebPackage package)
-        {
-            return installed!.TryGetValue(package.Name, out var version) && DebVersion.Compare(version, package.Version) == 0;
         }
     }
 

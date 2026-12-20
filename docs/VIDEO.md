@@ -110,6 +110,8 @@ and add `disable_splash=1` as a line in `/boot/firmware/config.txt`.
 
 This setup was assembled to the documentation but **has not been run on real Pi hardware yet**, so please treat the first boot as a test.
 
+- **Is first boot done?** The screen shows `[Video Loop]` progress lines. The green LED double-blinks (heartbeat) while setting up, blinks fast if first boot failed, and returns to normal (disk activity) when done. On later boots a `Video Loop first boot: OK` or `FAILED` line appears above the login prompt; on failure read `videoloop/firstboot-log.txt` on the card's boot partition from a PC.
+- **Later status:** log in and run `journalctl -u videoloop -f` to follow the player's messages live.
 - **Black screen:** `journalctl -u videoloop -b` shows the host's messages (it logs every start, restart and the reason) and mpv's. Make sure `/boot/firmware/config.txt` has `dtoverlay=vc4-kms-v3d` (the default) and not `vc4-fkms-v3d`.
 - **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run mpv by hand over SSH after `sudo systemctl stop videoloop`: `sudo -u fireplace mpv --vo=drm --fullscreen --loop-file=inf /opt/videoloop/video.mkv`. You can set `HardwareDecoding` to `no` in `appsettings.json` to compare. If it only stutters, prepare a lighter clip with `--size 1280x720`.
 - **No sound:** `aplay -l` should list `vc4hdmi0` and `vc4hdmi1`. Test with `speaker-test -c2 -D default`. Check the TV input and that the clip has an audio track: `ffprobe video.mkv`.

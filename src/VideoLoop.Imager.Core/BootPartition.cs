@@ -43,11 +43,14 @@ public static class BootPartition
 
         if (payload.DebFolder is not null)
         {
+            // The local repository: the .deb files plus the "Packages" index naming them. Copied byte for byte
+            // under the exact same names, because the index refers to each file by name ("Filename: ./x.deb")
+            // and lists its size and SHA-256.
             var debs = Path.Combine(folder, "debs");
             Directory.CreateDirectory(debs);
-            foreach (var deb in Directory.EnumerateFiles(payload.DebFolder, "*.deb"))
+            foreach (var file in payload.RepositoryFiles())
             {
-                File.Copy(deb, Path.Combine(debs, Path.GetFileName(deb)), overwrite: true);
+                File.Copy(file, Path.Combine(debs, Path.GetFileName(file)), overwrite: true);
             }
         }
 
@@ -130,22 +133,32 @@ public static class BootPartition
             WriteText(path, existing + "\n\n# Added by the Video Loop imager\n[all]\n" + config.ToString().ReplaceLineEndings("\n"));
         }
 
+        // Always: keep Raspberry Pi OS's legacy first-boot user wizard (userconfig.service) from ever starting.
+        // Our cloud-init user-data already creates the account, so the wizard has nothing to do; left alone it
+        // prompts on tty1, and every attempt to stop it from cloud-init came too late (systemd had already
+        // queued it) and printed a red "[FAILED] Failed to start userconfig.service" on a real Pi.
+        // systemd.mask= on the kernel command line is applied by systemd's generators before any unit starts,
+        // so the wizard is never queued and nothing is printed. firstboot.sh also masks it on disk for later boots.
+        var options = new List<string> { "systemd.mask=userconfig.service" };
         if (s.QuietBoot)
         {
             // quiet + loglevel=3: only errors on screen. logo.nologo: no raspberries. vt.global_cursor_default=0:
             // no blinking cursor before mpv takes the screen. consoleblank=0: never blank the screen.
-            var path = Path.Combine(root, "cmdline.txt");
-            var line = File.ReadAllText(path).Trim();
-            foreach (var option in new[] { "quiet", "loglevel=3", "logo.nologo", "vt.global_cursor_default=0", "consoleblank=0" })
-            {
-                if (!line.Split(' ').Contains(option))
-                {
-                    line += " " + option;
-                }
-            }
-
-            WriteText(path, line + "\n");
+            options.AddRange(["quiet", "loglevel=3", "logo.nologo", "vt.global_cursor_default=0", "consoleblank=0"]);
         }
+
+        // cmdline.txt must stay one line; an option already there (a card prepared twice) is not added again.
+        var cmdlinePath = Path.Combine(root, "cmdline.txt");
+        var line = File.ReadAllText(cmdlinePath).ReplaceLineEndings(" ").Trim();
+        foreach (var option in options)
+        {
+            if (!line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(option))
+            {
+                line += " " + option;
+            }
+        }
+
+        WriteText(cmdlinePath, line + "\n");
     }
 
     private static void CopyFile(string source, string target)
@@ -170,12 +183,28 @@ public static class BootPartition
 /// <summary>The files that go into the "videoloop" folder on the boot partition.</summary>
 /// <param name="Files">Source file and the name it gets on the card: host program, video, scripts, service file.</param>
 /// <param name="HostAppSettings">The host's appsettings.json (src/VideoLoop.Host) the card's copy is based on.</param>
-/// <param name="DebFolder">Folder of .deb files for the offline install, or null to use apt on first boot.</param>
+/// <param name="DebFolder">
+/// Folder holding the offline install's local repository (.deb files and their "Packages" index), or null to use
+/// apt on first boot.
+/// </param>
 public sealed record Payload(IReadOnlyList<(string Source, string Name)> Files, string HostAppSettings, string? DebFolder)
 {
+    /// <summary>The files of the local repository in <see cref="DebFolder"/>: every .deb plus the Packages index.</summary>
+    public IEnumerable<string> RepositoryFiles()
+    {
+        if (DebFolder is null)
+        {
+            return [];
+        }
+
+        var index = Path.Combine(DebFolder, OfflinePackages.PackagesFileName);
+        var debs = Directory.EnumerateFiles(DebFolder, "*.deb");
+        return File.Exists(index) ? debs.Append(index) : debs;
+    }
+
     public long TotalBytes()
     {
-        var debs = DebFolder is null ? 0 : Directory.EnumerateFiles(DebFolder, "*.deb").Sum(f => new FileInfo(f).Length);
+        var debs = RepositoryFiles().Sum(f => new FileInfo(f).Length);
 
         // 1 MB on top for the small generated files and FAT32's per-file overhead.
         return Files.Sum(f => new FileInfo(f.Source).Length) + debs + 1_000_000;

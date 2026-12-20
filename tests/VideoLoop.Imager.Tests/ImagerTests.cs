@@ -126,7 +126,7 @@ public class ResolverTests
         """;
 
     [Fact]
-    public void ResolvesDependenciesSkipsTheBaseSystemAndPrefersTheNewestBuild()
+    public void ResolvesTheFullClosureIncludingTheBaseSystemAndPrefersTheNewestBuild()
     {
         var index = new PackageIndex();
         index.Add("https://pi.example", PiPackages);
@@ -135,11 +135,55 @@ public class ResolverTests
         var result = index.Resolve(["mpv", "alsa-utils"]);
         var names = result.Select(p => p.Name).ToList();
 
-        Assert.Equal(["alsa-utils", "libasound2t64", "libavcodec61", "libglvnd-gl", "libmpv2", "mpv"], names);
-        Assert.DoesNotContain("libc6", names);
+        // libc6 is "required" (base system) and still bundled: the image's copy may be older than mpv needs, and
+        // apt simply ignores it in the local repository when the installed one is good enough.
+        Assert.Equal(["alsa-utils", "libasound2t64", "libavcodec61", "libc6", "libglvnd-gl", "libmpv2", "mpv"], names);
+
+        // yt-dlp is only a Recommends, and the install uses --no-install-recommends.
         Assert.DoesNotContain("yt-dlp", names);
         Assert.Equal("7:7.1.1-1+rpt1", result.Single(p => p.Name == "libavcodec61").Version);
         Assert.Equal("https://pi.example/pool/main/f/ffmpeg/libavcodec61_7.1.1-1+rpt1_arm64.deb", result.Single(p => p.Name == "libavcodec61").Url);
+        Assert.Equal("libavcodec61_7.1.1-1+rpt1_arm64.deb", result.Single(p => p.Name == "libavcodec61").FileName);
+    }
+
+    [Fact]
+    public void PackagesFileRewritesFilenameAndKeepsEveryOtherField()
+    {
+        var index = new PackageIndex();
+        index.Add("https://pi.example", PiPackages);
+
+        // Windows line endings in the source index must not leak into the card's index.
+        index.Add("https://debian.example", Packages.Replace("\n", "\r\n"));
+        var bundle = index.Resolve(["alsa-utils"]);
+
+        var text = OfflinePackages.PackagesFileText(bundle);
+
+        Assert.Equal(
+            """
+            Package: alsa-utils
+            Version: 1.2.14-1
+            Priority: optional
+            Depends: libasound2t64
+            Filename: ./alsa-utils_1.2.14-1_arm64.deb
+            Size: 70
+            SHA256: 11
+
+            Package: libasound2t64
+            Version: 1.2.14-1
+            Priority: optional
+            Filename: ./libasound2t64_1.2.14-1_arm64.deb
+            Size: 60
+            SHA256: ff
+
+            """.ReplaceLineEndings("\n"),
+            text);
+        Assert.DoesNotContain("\r", text);
+        Assert.DoesNotContain("pool/", text);
+
+        var path = Path.Combine(Directory.CreateTempSubdirectory("repo-").FullName, OfflinePackages.PackagesFileName);
+        OfflinePackages.WritePackagesFile(bundle, path);
+        Assert.Equal(text, File.ReadAllText(path));
+        Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
     }
 
     [Fact]
@@ -150,8 +194,8 @@ public class ResolverTests
         Assert.Throws<InvalidOperationException>(() => index.Resolve(["mpv"]));
     }
 
-    // A trimmed-down image: libc6 and systemd's libraries are installed at older versions than the repository
-    // has, and an "important" package (libasound2t64 is marked important here) is not installed at all.
+    // A trimmed-down image: libc6 and libc-bin are installed at the repository's version, systemd's packages at an
+    // older one, and libasound2t64 (marked "important" here) is not installed at all.
     private const string UpgradePackages = """
         Package: player
         Version: 1.0-1
@@ -169,6 +213,14 @@ public class ResolverTests
         Size: 20
         SHA256: 02
 
+        Package: libc-bin
+        Version: 2.41-12
+        Priority: required
+        Source: glibc
+        Filename: pool/main/g/glibc/libc-bin_2.41-12_arm64.deb
+        Size: 25
+        SHA256: 07
+
         Package: libsystemd0
         Version: 257.9-1
         Priority: optional
@@ -181,7 +233,7 @@ public class ResolverTests
         Package: systemd
         Version: 257.9-1
         Priority: important
-        Depends: libsystemd0 (= 257.9-1)
+        Depends: libsystemd0 (= 257.9-1), libcap2
         Filename: pool/main/s/systemd/systemd_257.9-1_arm64.deb
         Size: 40
         SHA256: 04
@@ -193,6 +245,13 @@ public class ResolverTests
         Filename: pool/main/s/systemd/libudev1_257.9-1_arm64.deb
         Size: 50
         SHA256: 05
+
+        Package: libcap2
+        Version: 1:2.75-1
+        Priority: important
+        Filename: pool/main/libc/libcap2/libcap2_2.75-1_arm64.deb
+        Size: 15
+        SHA256: 08
 
         Package: libasound2t64
         Version: 1.2.14-1
@@ -206,43 +265,60 @@ public class ResolverTests
     private static readonly Dictionary<string, string> Installed = new()
     {
         ["libc6"] = "2.41-12",
+        ["libc-bin"] = "2.41-12",
         ["libsystemd0"] = "257.8-1",
         ["systemd"] = "257.8-1",
 
-        // Installed and already at the repository's version: an unrelated same-source sibling that needs nothing.
+        // Already at the repository's version, but built from the same source as the older libsystemd0.
         ["libudev1"] = "257.9-1",
     };
 
-    private static List<string> ResolveUpgrade()
+    private static List<string> ResolveUpgrade(IReadOnlyDictionary<string, string>? installed)
     {
         var index = new PackageIndex();
         index.Add("https://debian.example", UpgradePackages);
-        return index.Resolve(["player"], Installed).Select(p => p.Name).ToList();
+        return index.Resolve(["player"], installed).Select(p => p.Name).ToList();
     }
 
     [Fact]
-    public void DependencySatisfiedByTheInstalledVersionIsNotBundled()
+    public void FullClosureIncludesPackagesTheImageAlreadyHas()
     {
-        Assert.DoesNotContain("libc6", ResolveUpgrade());
-        Assert.DoesNotContain("libudev1", ResolveUpgrade());
+        // libc6 is installed at exactly the repository's version and "required", and is bundled anyway.
+        Assert.Contains("libc6", ResolveUpgrade(Installed));
+        Assert.Contains("libc6", ResolveUpgrade(null));
     }
 
     [Fact]
-    public void DependencyNeedingANewerVersionIsBundledWithItsInstalledSameSourceSiblings()
+    public void SameSourceSiblingsOfAnInstalledButOlderPackageAreAddedWithTheirDependencies()
     {
-        var names = ResolveUpgrade();
+        var names = ResolveUpgrade(Installed);
 
-        Assert.Contains("libsystemd0", names);
-
-        // systemd is installed and "important", so the old heuristic skipped it, but it depends on exactly the
-        // libsystemd0 being installed and has to be upgraded with it.
+        // libsystemd0 is installed at an older version, so every installed package built from systemd comes along:
+        // systemd depends on exactly the libsystemd0 being installed and has to be upgraded with it.
         Assert.Contains("systemd", names);
+        Assert.Contains("libudev1", names);
+
+        // systemd's own dependency, which nothing else needs, is closed over too.
+        Assert.Contains("libcap2", names);
     }
 
     [Fact]
-    public void ImportantPackageThatIsNotInstalledIsBundled()
+    public void SiblingsOfAPackageInstalledAtTheBundledVersionAreNotAdded()
     {
-        Assert.Equal(["libasound2t64", "libsystemd0", "player", "systemd"], ResolveUpgrade());
+        // libc6 is installed at the repository's version, so it is no upgrade and libc-bin is not dragged along.
+        Assert.DoesNotContain("libc-bin", ResolveUpgrade(Installed));
+    }
+
+    [Fact]
+    public void UpgradeBundleIsComplete()
+    {
+        Assert.Equal(["libasound2t64", "libc6", "libcap2", "libsystemd0", "libudev1", "player", "systemd"], ResolveUpgrade(Installed));
+    }
+
+    [Fact]
+    public void WithoutTheManifestTheFullClosureIsStillBundledButNoSiblings()
+    {
+        Assert.Equal(["libasound2t64", "libc6", "libsystemd0", "player"], ResolveUpgrade(null));
     }
 }
 
@@ -333,15 +409,11 @@ public class BootPartitionTests : IDisposable
         Assert.Contains("lock_passwd: true", userData);
         Assert.Contains("- \"ssh-ed25519 AAAAkey me@pc\"", userData);
         Assert.Contains("/boot/firmware/videoloop/firstboot.sh", userData);
-        Assert.Contains("userconfig.service", userData);
 
-        // The wizard is skipped with a runtime drop-in (shows as "skipped"), not cancelled with
-        // "mask --now" (which printed a red FAILED line on the console).
-        Assert.Contains("bootcmd:\n  - |\n    mkdir -p /run/systemd/system/userconfig.service.d\n", userData);
-        Assert.Contains("printf '[Unit]\\nConditionPathExists=/nonexistent-videoloop-skip\\n' > /run/systemd/system/userconfig.service.d/videoloop-skip.conf", userData);
-        Assert.Contains("ConditionPathExists=", userData);
-        Assert.Contains("    systemctl daemon-reload || true\n", userData);
-        Assert.DoesNotContain("mask --now", userData);
+        // The wizard is masked on the kernel command line instead (see below); anything cloud-init does about it
+        // runs too late and printed a red FAILED line on a real Pi.
+        Assert.DoesNotContain("bootcmd", userData);
+        Assert.DoesNotContain("userconfig", userData);
 
         var network = File.ReadAllText(Path.Combine(root, "network-config"));
         Assert.Contains("\"Home\":", network);
@@ -349,7 +421,47 @@ public class BootPartitionTests : IDisposable
 
         Assert.Contains("dtoverlay=disable-bt", File.ReadAllText(Path.Combine(root, "config.txt")));
         var cmdline = File.ReadAllText(Path.Combine(root, "cmdline.txt"));
-        Assert.Equal("console=tty1 root=PARTUUID=abc rootwait quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0\n", cmdline);
+        Assert.Equal("console=tty1 root=PARTUUID=abc rootwait systemd.mask=userconfig.service quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0\n", cmdline);
+    }
+
+    [Fact]
+    public void WizardIsMaskedOnTheKernelCommandLineEvenWithoutQuietBootAndOnlyOnce()
+    {
+        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
+        File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\r\n");
+        var appSettings = Path.Combine(source, "appsettings.json");
+        File.WriteAllText(appSettings, "{}");
+        var settings = new ImagerSettings { QuietBoot = false };
+        var answers = new CardAnswers("pi", null, [], null);
+        var payload = new Payload([], appSettings, null);
+
+        // Twice, as when a card is prepared again: the option must not be repeated.
+        BootPartition.Prepare(root, settings, answers, payload);
+        BootPartition.Prepare(root, settings, answers, payload);
+
+        Assert.Equal(
+            "console=tty1 root=PARTUUID=abc rootwait systemd.mask=userconfig.service\n",
+            File.ReadAllText(Path.Combine(root, "cmdline.txt")));
+    }
+
+    [Fact]
+    public void LocalRepositoryIsCopiedWithItsIndexUnderTheExactFileNames()
+    {
+        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
+        File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1\n");
+        var appSettings = Path.Combine(source, "appsettings.json");
+        File.WriteAllText(appSettings, "{}");
+        var bundle = Directory.CreateDirectory(Path.Combine(source, "bundle")).FullName;
+        File.WriteAllBytes(Path.Combine(bundle, "libavcodec61_7.1.1-1+rpt1_arm64.deb"), [1, 13, 10]);
+        File.WriteAllText(Path.Combine(bundle, "Packages"), "Package: libavcodec61\nFilename: ./libavcodec61_7.1.1-1+rpt1_arm64.deb\n");
+
+        BootPartition.Prepare(root, new ImagerSettings(), new CardAnswers("pi", null, [], null), new Payload([], appSettings, bundle));
+
+        var debs = Path.Combine(root, "videoloop", "debs");
+        Assert.Equal(
+            ["Packages", "libavcodec61_7.1.1-1+rpt1_arm64.deb"],
+            Directory.EnumerateFiles(debs).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToList());
+        Assert.Equal(new byte[] { 1, 13, 10 }, File.ReadAllBytes(Path.Combine(debs, "libavcodec61_7.1.1-1+rpt1_arm64.deb")));
     }
 }
 
