@@ -6,7 +6,7 @@ Two steps: **prepare** the clip on your PC (section 2), then **install** it on t
 
 ## 0. The clip
 
-Use any video you have the rights to: one you filmed yourself, or one with a free licence, such as from [Pexels](https://www.pexels.com/videos/) (free to use under the [Pexels license](https://www.pexels.com/license/); please read it yourself before relying on it). This repository does not contain a clip, and `*.mp4` and `*.mkv` files are git-ignored so nobody commits one by accident.
+Use any video you have the rights to: one you filmed yourself, or one with a free licence, such as from [Pexels](https://www.pexels.com/videos/) (free to use under the [Pexels license](https://www.pexels.com/license/); please read it yourself before relying on it). The repository includes one default clip, `video.mkv`, stored with [Git LFS](https://git-lfs.com/). After cloning, run `git lfs install` and `git lfs pull` to download it; without Git LFS, `video.mkv` is only a small text pointer file, not a playable video. Any other `*.mp4`, `*.mov` or `*.mkv` file is git-ignored so nobody commits one by accident; to add another clip on purpose you would have to force-add it (`git add -f`).
 
 1. Get the clip in any format ffmpeg reads. 1920x1080 is enough, because the Pi plays 1080p; a 4K source only makes the preparation slower.
 2. Save it next to the repository, for example as `clip.mp4`.
@@ -20,10 +20,11 @@ Longer clips hide the loop better. If the clip is short, the repetition is easie
 
 ## 2. Prepare the clip
 
-From the repository folder:
+From the repository folder (the output goes to `out/`, which git ignores; `mkdir` makes it on a fresh clone):
 
 ```bash
-dotnet run --project src/VideoLoop.Prep -c Release -- --input pexels-loop.mp4 --out video.mkv
+mkdir -p out
+dotnet run --project src/VideoLoop.Prep -c Release -- --input pexels-loop.mp4 --out out/loop.mkv
 ```
 
 A long clip? `--length 10m` makes a 10-minute loop from the start of it; add `--start 5m` to begin elsewhere.
@@ -43,24 +44,24 @@ While it encodes, it shows a progress line with the percentage, the encoded time
 
 Other options: `--codec hevc` (smaller file, slower encode), `--crf 16` (better quality, bigger file; the default is 18 for H.264 and 22 for HEVC), `--maxrate 8M` (peak bitrate; the default is the clip's own bitrate, at most 10M), `--preset veryfast` (quicker, bigger file), `--size 1280x720`, `--fps 30`, `--length 10m` (length of the finished loop; also `600`, `1m30s` or `10:00`; the tool reads that plus the `--fade` seconds of the clip, and uses the whole clip with a warning if it is shorter), `--start 5m` (where in the clip to begin; same forms, default the beginning). Run it with `--help` for the full list.
 
-Preview `video.mkv` on your PC with any video player set to repeat, and listen to the loop point.
+Preview `out/loop.mkv` on your PC with any video player set to repeat, and listen to the loop point.
 
 ### Preparing a clip: examples
 
-Run these from the repository root. They are written for Windows PowerShell; on Linux or macOS use `/` instead of `\`. Everything after `--` goes to the tool, not to `dotnet`.
+Run these from the repository root. They are written for Windows PowerShell; on Linux or macOS use `/` instead of `\`. Everything after `--` goes to the tool, not to `dotnet`. They read the default clip `video.mkv` and write to `out\`, which git ignores; make that folder first with `mkdir -Force out`.
 
 **When you need to prepare a clip.** The Pi plays a file smoothly only if it can decode it in hardware. A source in a codec the Pi has no decoder for needs preparing; the main example is **AV1**, because the Pi 4 has no AV1 hardware decoder. Preparing re-encodes the clip to H.264 or HEVC, which the Pi can play.
 
 Default H.264 (no `--codec`):
 
 ```powershell
-dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\loop.mkv
+dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\out\loop.mkv
 ```
 
 HEVC, which gives a smaller file and is decoded in hardware on both the Pi 4 and the Pi 5 (the Pi 5 has no H.264 hardware decoder):
 
 ```powershell
-dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\loop.mkv --codec hevc
+dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\out\loop.mkv --codec hevc
 ```
 
 **A smaller file.** Two options trade quality for size:
@@ -71,10 +72,10 @@ dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --ou
 Both together, with HEVC:
 
 ```powershell
-dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\loop.mkv --codec hevc --fps 30 --crf 24
+dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\out\loop.mkv --codec hevc --fps 30 --crf 24
 ```
 
-**Then write the card.** Open the imager (see [IMAGER.md](IMAGER.md)) and choose `loop.mkv` as the **Video file** (on the command line: `--video .\loop.mkv`).
+**Then write the card.** Open the imager (see [IMAGER.md](IMAGER.md)) and choose `out\loop.mkv` as the **Video file** (on the command line: `--video .\out\loop.mkv`).
 
 ## 3. One-time setup of the Pi
 
@@ -96,12 +97,12 @@ On your PC, build the host for the Pi (needs the .NET 11 SDK; the Pi needs no .N
 .\deploy\publish.ps1        # Windows (on Linux or macOS: ./deploy/publish.sh)
 ```
 
-This gathers everything the Pi needs into `artifacts/pi`. Copy that folder and the video over, then run the installer:
+This gathers everything the Pi needs into `artifacts/pi`. Copy that folder and the video over (here the clip prepared in step 2; to use the default clip as it is, copy `video.mkv` and pass `../video.mkv` instead), then run the installer:
 
 ```bash
-scp -r artifacts/pi video.mkv <user>@<hostname>.local:~/
+scp -r artifacts/pi out/loop.mkv <user>@<hostname>.local:~/
 ssh <user>@<hostname>.local
-cd pi && chmod +x install.sh VideoLoopHost && sudo ./install.sh ../video.mkv ./VideoLoopHost
+cd pi && chmod +x install.sh VideoLoopHost && sudo ./install.sh ../loop.mkv ./VideoLoopHost
 ```
 
 The installer:

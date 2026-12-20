@@ -9,7 +9,7 @@ It runs on **Windows, macOS and Linux**, on the command line (`videoloop-imager`
 ## Before the first run
 
 1. Make sure there is an image to write. The imager takes the newest release image from GitHub, so **the first release must be built before the imager can run** (see [Building the image](#building-the-image)). Without one it stops with "No published release ... has a videoloop-\*.img.xz with a .sha256"; pass `--os-image` to use an image you have elsewhere.
-2. Have the video ready (for example `video.mkv` made by `VideoLoop.Prep`). Any format mpv plays works.
+2. Have the video ready: the default clip `video.mkv` in the repository (the default `VideoPath`), or one you made with `VideoLoop.Prep`, such as `out/loop.mkv` (pass `--video out/loop.mkv` or set `VideoPath`). Any format mpv plays works.
 3. Have an SSH key if you want to log in to the Pis: `ssh-keygen -t ed25519` makes `~/.ssh/id_ed25519.pub`.
 
 ## Run it
