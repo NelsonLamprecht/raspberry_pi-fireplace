@@ -12,8 +12,8 @@
 #   --out         where the finished videoloop-<version>-<release date>-arm64-lite.img.xz, its .sha256 and its
 #                 .manifest.txt go; the downloaded base image is cached in <out>/cache
 #   --version     version written into the image (/opt/videoloop/IMAGE-VERSION) and the file name
-#   --latest      look up the current Raspberry Pi OS Lite arm64 image in Raspberry Pi's OS list instead of
-#                 using the one pinned in deploy/base-image.env, and print the lines to paste into that file
+#   --latest      use the current Raspberry Pi OS Lite arm64 image (as picked by deploy/latest-base-image.sh)
+#                 instead of the one pinned in deploy/base-image.env, and print the lines that would pin it
 #   --base-image  use this Raspberry Pi OS Lite arm64 .img.xz instead of downloading one. It must be checked:
 #                 give its SHA-256 with --base-sha256, or put <file>.sha256 (sha256sum format) next to it
 #   --base-sha256 the expected SHA-256 of the --base-image file
@@ -35,7 +35,6 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OS_LIST_URL=https://downloads.raspberrypi.com/os_list_imagingutility_v4.json
 
 usage() {
   cat <<'USAGE'
@@ -46,8 +45,8 @@ Builds a Raspberry Pi OS Lite arm64 image with mpv, alsa-utils and VideoLoopHost
   --host        dotnet publish output for linux-arm64 (VideoLoopHost, appsettings.json)
   --out         output directory for the .img.xz, .sha256 and .manifest.txt (base image cached in <out>/cache)
   --version     version string written to /opt/videoloop/IMAGE-VERSION and the file name
-  --latest      use the current Raspberry Pi OS Lite arm64 image from Raspberry Pi's OS list instead of the one
-                pinned in deploy/base-image.env, and print the values to paste into that file
+  --latest      use the current Raspberry Pi OS Lite arm64 image (deploy/latest-base-image.sh) instead of the
+                one pinned in deploy/base-image.env, and print the values that would pin it
   --base-image  local Raspberry Pi OS Lite arm64 .img.xz to start from
   --base-sha256 expected SHA-256 of --base-image (default: read <file>.sha256 next to it)
   --allow-unverified-base  use --base-image without a SHA-256 check
@@ -169,7 +168,7 @@ mkdir -p "$WORK"
 # ----- Base image -----
 # Three ways to choose it, recorded in the manifest as base-image-mode:
 #   pinned  (default)    the URL, SHA-256 and release date in deploy/base-image.env
-#   latest  (--latest)   whatever Raspberry Pi's OS list names as current today; prints the values to pin
+#   latest  (--latest)   whatever Raspberry Pi's OS list names as current today (deploy/latest-base-image.sh)
 #   local   (--base-image) a file on this machine, checked against a SHA-256 unless --allow-unverified-base
 EXTRACT_SHA256=""
 EXPECTED_BASE_SHA256=""
@@ -227,41 +226,17 @@ if [ -n "$BASE_IMAGE" ]; then
   else
     die "no SHA-256 to check $BASE_IMAGE against: pass --base-sha256 <hex>, put $BASE_NAME.sha256 next to it, or pass --allow-unverified-base"
   fi
-elif [ "$LATEST" = yes ]; then
-  BASE_MODE=latest
-  echo "Looking up the current Raspberry Pi OS Lite (64-bit) in $OS_LIST_URL"
-  OS_JSON="$(curl -fsSL --retry 3 "$OS_LIST_URL")"
-  # The OS list nests entries in sub-lists; walk every object and take the first Lite arm64 download.
-  ENTRY="$(jq -c '[.. | objects | select((.url? // "") | contains("/raspios_lite_arm64/"))][0]' <<<"$OS_JSON")"
-  if [ -z "$ENTRY" ] || [ "$ENTRY" = null ]; then
-    die "no raspios_lite_arm64 entry in the OS list"
-  fi
-
-  URL="$(jq -r '.url' <<<"$ENTRY")"
-  RELEASE_DATE="$(jq -r '.release_date // "unknown"' <<<"$ENTRY")"
-  DOWNLOAD_SIZE="$(jq -r '.image_download_size // empty' <<<"$ENTRY")"
-  EXPECTED_BASE_SHA256="$(jq -r '.image_download_sha256 // empty' <<<"$ENTRY" | tr 'A-F' 'a-f')"
-  EXTRACT_SHA256="$(jq -r '.extract_sha256 // empty' <<<"$ENTRY" | tr 'A-F' 'a-f')"
-  # The imager configures cards through cloud-init, so the base image must run it on first boot.
-  jq -e '(.init_format // "") | tostring | contains("cloudinit")' <<<"$ENTRY" >/dev/null \
-    || die "the current Raspberry Pi OS Lite image does not use cloud-init (init_format: $(jq -r '.init_format // "none"' <<<"$ENTRY"))"
-
-  BASE_NAME="$(basename "$URL")"
-  BASE_IMAGE="$OUT/cache/$BASE_NAME"
-  fetch_base "$URL" "$BASE_IMAGE" "$EXPECTED_BASE_SHA256"
-  if [ -n "$DOWNLOAD_SIZE" ]; then
-    actual="$(stat -c %s "$BASE_IMAGE")"
-    [ "$actual" = "$DOWNLOAD_SIZE" ] || die "downloaded size $actual does not match image_download_size $DOWNLOAD_SIZE"
-  fi
-  if [ -z "$EXPECTED_BASE_SHA256" ]; then
-    # Only the size (above) and, when published, extract_sha256 (after decompressing) are checked then.
-    BASE_VERIFIED=no
-    echo "WARNING: the OS list publishes no image_download_sha256 for $BASE_NAME." >&2
-  fi
-  BASE_URL="$URL"
 else
-  BASE_MODE=pinned
-  [ -f "$BASE_IMAGE_ENV" ] || die "not found: $BASE_IMAGE_ENV (it pins the base image; run once with --latest to get its values)"
+  # latest: deploy/latest-base-image.sh writes today's values to a temporary copy of base-image.env, which is
+  # then read and checked exactly like the pinned file.
+  if [ "$LATEST" = yes ]; then
+    BASE_MODE=latest
+    BASE_IMAGE_ENV="$WORK/base-image.latest.env"
+    "$REPO/deploy/latest-base-image.sh" > "$BASE_IMAGE_ENV"
+  else
+    BASE_MODE=pinned
+  fi
+  [ -f "$BASE_IMAGE_ENV" ] || die "not found: $BASE_IMAGE_ENV (it pins the base image; deploy/latest-base-image.sh --write creates it)"
   BASE_URL="$(env_value BASE_IMAGE_URL)"
   EXPECTED_BASE_SHA256="$(env_value BASE_IMAGE_SHA256)"
   RELEASE_DATE="$(env_value BASE_IMAGE_RELEASE_DATE)"
@@ -269,7 +244,7 @@ else
 
   # The file ships with PLACEHOLDER values until filled in; say how to fix that rather than download "PLACEHOLDER".
   if [[ "$BASE_URL$EXPECTED_BASE_SHA256$RELEASE_DATE" == *PLACEHOLDER* ]] || [ -z "$BASE_URL" ] || [ -z "$EXPECTED_BASE_SHA256" ] || [ -z "$RELEASE_DATE" ]; then
-    die "deploy/base-image.env still holds placeholder values, so there is no pinned base image yet. Run this script once with --latest: it builds from the current Raspberry Pi OS Lite image and prints the BASE_IMAGE_* lines to paste into deploy/base-image.env. Commit that, then build without --latest."
+    die "deploy/base-image.env still holds placeholder values, so there is no pinned base image yet. Fill it in with GitHub > Actions > \"Update base image\" > Run workflow (then merge its pull request), or run deploy/latest-base-image.sh --write and commit the result. --latest builds from the current image without pinning it."
   fi
   # A placeholder in the optional extract value only means "not known".
   if [ "$EXTRACT_SHA256" = PLACEHOLDER ]; then
@@ -555,7 +530,8 @@ sed '/^\[packages\]$/q' "$OUT/$NAME.manifest.txt"
 # --latest: the values that pin this exact base image, for deploy/base-image.env.
 if [ "$BASE_MODE" = latest ]; then
   echo
-  echo "To pin this base image, replace the BASE_IMAGE_* lines in deploy/base-image.env with:"
+  echo "To pin this base image, run deploy/latest-base-image.sh --write (or the \"Update base image\" workflow),"
+  echo "or set these lines in deploy/base-image.env:"
   echo "BASE_IMAGE_URL=$BASE_URL"
   echo "BASE_IMAGE_SHA256=$BASE_SHA256"
   echo "BASE_IMAGE_RELEASE_DATE=$RELEASE_DATE"

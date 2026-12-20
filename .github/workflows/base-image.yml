@@ -1,0 +1,109 @@
+# Keeps deploy/base-image.env (the Raspberry Pi OS Lite image every SD card image is built from) current without
+# anyone running build-image.sh. Runs deploy/latest-base-image.sh, which reads Raspberry Pi's OS list (no image
+# download); when Raspberry Pi has published a newer image it pushes branch automation/base-image and opens (or
+# updates) a pull request into the default branch. Review and merge it to move to the new base image.
+#   - Run it by hand: Actions > "Update base image" > Run workflow. It also checks every Monday.
+#   - Needs Settings > Actions > General > Workflow permissions > "Allow GitHub Actions to create and approve
+#     pull requests". Without it the branch is still pushed and the job says how to open the PR by hand.
+#   - Every action is pinned to a full commit SHA, with the version in a comment (see ci.yml).
+name: Update base image
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Mondays 12:00 UTC.
+    - cron: '0 12 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: base-image
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # Push the branch and open the pull request; nothing else here writes.
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      BRANCH: automation/base-image
+      BASE: ${{ github.event.repository.default_branch }}
+    steps:
+      # Always the default branch, so the pull request contains only the base-image change. The token is not kept
+      # in the checkout; the push below passes it explicitly.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Look up the current Raspberry Pi OS Lite image
+        id: lookup
+        run: |
+          cp deploy/base-image.env "$RUNNER_TEMP/old.env"
+          deploy/latest-base-image.sh --write
+          if git diff --quiet -- deploy/base-image.env; then
+            echo "::notice::base image already current"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git diff -- deploy/base-image.env
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push the branch
+        if: steps.lookup.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The github-actions[bot] identity (41898282 is its user id), so the commit is attributed to it.
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          date="$(grep -E '^BASE_IMAGE_RELEASE_DATE=' deploy/base-image.env | cut -d= -f2-)"
+          git checkout -B "$BRANCH"
+          git commit -q -m "Update pinned Raspberry Pi OS base image ($date)" -- deploy/base-image.env
+          # Force: the branch only ever holds the latest proposal on top of the default branch.
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/$BRANCH"
+
+      - name: Open or update the pull request
+        if: steps.lookup.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          value() { grep -E "^$1=" "$2" | tail -n 1 | cut -d= -f2-; }
+          date="$(value BASE_IMAGE_RELEASE_DATE deploy/base-image.env)"
+          title="Update pinned Raspberry Pi OS base image ($date)"
+          body="$RUNNER_TEMP/body.md"
+          {
+            echo "Raspberry Pi's OS list names a newer Raspberry Pi OS Lite (64-bit) image than the one pinned in \`deploy/base-image.env\`. Found by \`deploy/latest-base-image.sh\` in [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)."
+            echo
+            echo "| Key | Old | New |"
+            echo "| --- | --- | --- |"
+            for key in BASE_IMAGE_URL BASE_IMAGE_SHA256 BASE_IMAGE_RELEASE_DATE BASE_IMAGE_EXTRACT_SHA256; do
+              echo "| \`$key\` | \`$(value "$key" "$RUNNER_TEMP/old.env")\` | \`$(value "$key" deploy/base-image.env)\` |"
+            done
+            echo
+            echo "Review and merge this pull request to build the next image from the new base; then tag a release as usual."
+            echo
+            echo "Pull requests opened by GitHub Actions do not start the \`ci\` checks by themselves. If \`main\` requires them, close and reopen this pull request to run them."
+          } > "$body"
+
+          # An open pull request from the branch is updated (the branch was force-pushed); otherwise one is created.
+          number="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&head=$GITHUB_REPOSITORY_OWNER:$BRANCH&base=$BASE" --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f title="$title" -F body=@"$body" --jq .html_url
+            exit 0
+          fi
+          if ! out="$(gh api -X POST "repos/$GITHUB_REPOSITORY/pulls" -f title="$title" -f head="$BRANCH" -f base="$BASE" -F body=@"$body" --jq .html_url 2>&1)"; then
+            echo "$out"
+            compare="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$BASE...$BRANCH?expand=1"
+            if [[ "$out" == *403* ]]; then
+              echo "::error::GitHub Actions may not create pull requests in this repository. Turn on Settings > Actions > General > Workflow permissions > \"Allow GitHub Actions to create and approve pull requests\", or open the pull request by hand: $compare"
+            else
+              echo "::error::Could not create the pull request. Branch $BRANCH is pushed; open it by hand: $compare"
+            fi
+            exit 1
+          fi
+          echo "$out"

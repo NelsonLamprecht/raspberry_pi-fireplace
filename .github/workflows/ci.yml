@@ -1,5 +1,6 @@
 # Checks every pull request and every push to main: the solution builds with no warnings, the tests pass, and
-# the Pi's shell scripts pass shellcheck. The image workflow (image.yml) runs the same tests before it builds.
+# the shell scripts pass shellcheck and the base-image lookup test. The image workflow (image.yml) runs the same
+# .NET tests before it builds.
 name: ci
 
 on:
@@ -54,4 +55,8 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck --version
-          shellcheck deploy/*.sh
+          shellcheck deploy/*.sh deploy/tests/*.sh
+
+      # The base-image lookup against a fake OS list (no network); jq is preinstalled on the runners too.
+      - name: latest-base-image.sh test
+        run: bash deploy/tests/latest-base-image-test.sh
