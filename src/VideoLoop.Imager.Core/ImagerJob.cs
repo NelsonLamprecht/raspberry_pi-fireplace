@@ -53,9 +53,9 @@ public sealed class ImagerJob(ImagerSettings settings)
                 Directory.Delete(debFolder, recursive: true);
             }
 
-            // The image's real package list, so the bundle holds exactly what apt on the Pi will need. Without it
-            // (null) the bundle falls back to assuming the base system is complete and new enough, which failed on
-            // a real Pi: mpv's dependencies needed newer versions of packages the image already had.
+            // The image's real package list, so the bundle can also carry the same-source upgrades of packages the
+            // image already has (see PackageIndex.Resolve). Without it (null) the bundle is still mpv's complete
+            // dependency set, but an upgrade that drags along an installed sibling may be missing.
             var installed = await InstalledPackages.LoadAsync(Image, Settings.CacheFolder, cancel);
             await OfflinePackages.FetchAsync(Settings.CacheFolder, debFolder, installed, cancel);
             Payload = Payload with { DebFolder = debFolder };

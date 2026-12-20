@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs once, as root, at the end of the Pi's first boot (cloud-init "runcmd" in user-data, written by the
 # Video Loop imager). The imager left everything in /boot/firmware/videoloop:
-#   debs/            mpv and every package it needs, so no network is required (optional)
+#   debs/            a local package repository with mpv and everything it needs, so no network is
+#                    required (optional)
 #   install.sh       the normal installer, also usable by hand
 #   VideoLoopHost, video.mkv, appsettings.json, asound.conf, videoloop.service
 # Output goes to /var/log/videoloop-firstboot.log as well as the boot log.
@@ -117,23 +118,54 @@ status "First boot setup started - please wait, do not power off"
 # Belt and braces: keep the legacy first-boot user wizard off on later boots (headless, no keyboard).
 systemctl mask userconfig.service || true
 
-if compgen -G "$HERE/debs/*.deb" >/dev/null; then
-  # Install from the bundled files only. --no-download makes apt fail loudly instead of silently trying
-  # the network if anything were missing; apt still works out the right install order.
+if compgen -G "$HERE/debs/*.deb" >/dev/null && [ -f "$HERE/debs/Packages" ]; then
+  # The imager left a small local package repository: mpv's complete dependency set as .deb files plus a
+  # "Packages" index of them. apt reads it like any other repository and installs only what it needs, in
+  # the right order. (Passing the .deb paths to apt instead would force-install every file in the folder.)
   status "Installing the player packages (offline)..."
-  if ! apt-get install -y --no-install-recommends --no-download "$HERE"/debs/*.deb; then
+
+  # apt downloads as the unprivileged "_apt" user, which may not be able to read the root-only FAT boot
+  # partition, so work from a copy on the ext4 root partition that everyone can read. Removed afterwards.
+  LOCAL_REPO=/var/cache/videoloop-debs
+  rm -rf "$LOCAL_REPO"
+  cp -r "$HERE/debs" "$LOCAL_REPO"
+  chmod -R a+rX "$LOCAL_REPO"
+
+  # A sources list naming only the local repository. [trusted=yes]: there is no signed Release file, which
+  # apt accepts for a trusted flat repository ("./" means the Packages file sits in the folder itself).
+  LOCAL_LIST=$(mktemp)
+  echo "deb [trusted=yes] file:$LOCAL_REPO ./" > "$LOCAL_LIST"
+
+  # Options for every apt call against the local repository:
+  #   SourceList / SourceParts=/dev/null  use only the list above, not the image's network sources;
+  #   List-Cleanup=false                  do not delete the network sources' package lists while updating;
+  #   Check-Valid-Until / Check-Date off  the Pi has no network to set its clock, so it thinks it is 1970;
+  #   Sandbox::User=root                  extra safeguard so reading the files never depends on _apt.
+  APT_LOCAL=(-o Dir::Etc::SourceList="$LOCAL_LIST" -o Dir::Etc::SourceParts=/dev/null -o APT::Get::List-Cleanup=false -o Acquire::Check-Valid-Until=false -o Acquire::Check-Date=false -o APT::Sandbox::User=root)
+
+  # "update" runs with -qq: with no Release file apt probes for Packages.xz, .gz and so on before finding the
+  # plain Packages, and prints a harmless "Err ... Method gave a blank filename" for each missing variant;
+  # real failures still print an "E:" line and fail.
+  # No --no-download on install: with a file: repository it makes apt drop the local files from its fetch
+  # list and fail with "Internal Error, Pathname to install is not absolute" (seen with apt 2.8). It is not
+  # needed either: the list above names only the local folder, so apt has nothing to download from and
+  # fails loudly if a package is missing.
+  if ! { apt-get "${APT_LOCAL[@]}" -qq update && apt-get "${APT_LOCAL[@]}" install -y --no-install-recommends mpv alsa-utils; }; then
     # A bundled package was missing or would not install. Try once more from the network, in case the
     # Pi has one; otherwise stop here so the log says exactly why the player is not there.
     # First list what apt would still have to download (one "'URL' file size hash" line each), so the log
     # shows which packages the bundle was missing. It needs no network; "|| true" because it is only a report.
     echo "The bundled packages did not install offline. Packages apt would still need to download:"
-    apt-get install --print-uris -qq --no-install-recommends "$HERE"/debs/*.deb || true
+    apt-get "${APT_LOCAL[@]}" install --print-uris -qq --no-install-recommends mpv alsa-utils || true
+    rm -rf "$LOCAL_REPO" "$LOCAL_LIST"
     echo "Trying once more online..."
     if ! { apt-get update && apt-get install -y --no-install-recommends mpv alsa-utils; }; then
       echo "ERROR: the bundled packages did not install and there is no network to download them." >&2
       exit 1
     fi
   fi
+
+  rm -rf "$LOCAL_REPO" "$LOCAL_LIST"
 fi
 
 # Tell the viewer roughly how much is being copied, since a large clip takes a while on an SD card.

@@ -60,7 +60,7 @@ public static class InstalledPackages
     /// <summary>
     /// Finds the manifest for <paramref name="image"/> and parses it. A downloaded image's manifest is downloaded
     /// (and cached next to the image); a local image's manifest is looked for beside the file. Returns null, with a
-    /// warning, when there is none: the caller then falls back to guessing what the base system contains.
+    /// warning, when there is none: the caller then bundles mpv's dependencies without the same-source upgrades.
     /// </summary>
     public static async Task<Dictionary<string, string>?> LoadAsync(OsImageInfo image, string cacheFolder, CancellationToken cancel)
     {
@@ -77,9 +77,9 @@ public static class InstalledPackages
         if (path is null)
         {
             Report.Warning(
-                "The image's package list (.info file) was not found, so the bundle assumes the image has every base " +
-                "package at a new enough version. The offline install may be incomplete; put the .info file Raspberry " +
-                "Pi publishes next to the image beside it to fix that.");
+                "The image's package list (.info file) was not found, so the bundle cannot include the matching " +
+                "upgrades of packages already on the image. The offline install may be incomplete; put the .info " +
+                "file Raspberry Pi publishes next to the image beside it to fix that.");
             return null;
         }
 
