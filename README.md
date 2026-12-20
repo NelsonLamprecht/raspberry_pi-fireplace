@@ -16,7 +16,7 @@ ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./in
 
 Step by step, with settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md)**.
 
-Or skip the manual install: the **imager** writes a prebuilt Raspberry Pi OS image with the player and mpv preinstalled straight to an SD card, adds your video, Wi-Fi and SSH settings, and the first boot needs no network. The image is built by GitHub Actions and published as a release. It runs on the command line on Windows, macOS and Linux: **[docs/IMAGER.md](docs/IMAGER.md)**.
+Or skip the manual install: the **imager** writes a prebuilt Raspberry Pi OS image with the player and mpv preinstalled straight to an SD card, adds your video, Wi-Fi and SSH settings, and the first boot needs no network. Once set up, the card runs read-only (writes go to RAM), so pulling the power cannot corrupt it. The image is built by GitHub Actions and published as a release. It runs on the command line on Windows, macOS and Linux: **[docs/IMAGER.md](docs/IMAGER.md)**.
 
 ## Preparing a clip
 

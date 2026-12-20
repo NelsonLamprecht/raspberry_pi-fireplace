@@ -19,6 +19,7 @@
   "Audio": true,
   "Volume": 60,
   "AutoUpdates": false,
+  "ReadOnlyOverlay": true,
   "QuietBoot": true,
   "DisableBluetooth": true,
   "MaxDiskSizeGb": 64

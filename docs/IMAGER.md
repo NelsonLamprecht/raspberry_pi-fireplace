@@ -32,14 +32,45 @@ Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json
 2. **Writes the card** and reads it back to check every byte (this can be switched off to save time). On the way, the boot partition is made bigger when the video would not fit on the stock one (about 512 MB).
 3. **Sets up the first boot** on the card's boot partition. Only this card's own files are added; the player and mpv are already in the image.
    - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes).
-   - `videoloop/`: `firstboot.sh`, the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, and `asound.conf` for that HDMI port. `firstboot.sh` installs nothing: it copies these into place, switches the player on, and deletes `video.mkv` from the boot partition. On a card written with a stock Raspberry Pi OS image it stops with a clear message, because the player is not there.
+   - `videoloop/`: `firstboot.sh`, the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, and `asound.conf` for that HDMI port. `firstboot.sh` installs nothing: it copies these into place, switches the player on, deletes `video.mkv` from the boot partition, then switches on the [read-only overlay](#read-only-overlay) and restarts the Pi once. On a card written with a stock Raspberry Pi OS image it stops with a clear message, because the player is not there.
    - `config.txt` and `cmdline.txt`: quiet boot and Bluetooth off, if chosen.
+   - `videoloop/no-overlay.txt`, only when `ReadOnlyOverlay` is false: tells `firstboot.sh` to leave the root file system writable.
 
 On the Pi, the first boot's log is in `/var/log/videoloop-firstboot.log`, and a copy is left on the boot partition as `videoloop/firstboot-log.txt`, so it can be read on a PC.
 
+## Read-only overlay
+
+At the end of a successful first boot (video copied in, player switched on), `firstboot.sh` switches on Raspberry Pi OS's own overlay file system with `raspi-config nonint enable_overlayfs` and restarts the Pi once. From then on:
+
+- The root file system (`/`) is mounted **read-only**. Every write (logs, temporary files, anything you change) goes to a layer in RAM and is **thrown away at power-off or restart**.
+- That protects the SD card: almost nothing is written to it, so it does not wear out, and pulling the power cannot corrupt it. A video loop player is often switched off at the wall, so this matters.
+- The player's logs (`journalctl -u videoloop`) only cover the current boot.
+- The **boot partition stays writable** (the overlay's optional read-only boot partition is not used), so `videoloop/firstboot-log.txt`, `config.txt` and `cmdline.txt` can still be read and edited from a PC.
+
+It needs nothing from the network: the image already has the `overlayroot` package and an initramfs built with it (`deploy/build-image.sh` checks this), so `raspi-config` only adds `overlayroot=tmpfs` to `cmdline.txt`. If the image lacks `overlayroot`, or `raspi-config` fails, first boot still succeeds and the log says the overlay was not switched on.
+
+To leave it off: set `ReadOnlyOverlay` to false in `imager.json` before writing the card. On a card that is already written but has not booted yet, create an empty `videoloop/no-overlay.txt` on its boot partition.
+
+**Is it on?** Log in and run `findmnt /`: the file system type (FSTYPE) is `overlay` when it is on and `ext4` when it is off. `sudo raspi-config nonint get_overlay_now` prints `0` when it is on now and `1` when it is off (`get_overlay_conf` says the same about the next boot). `cmdline.txt` on the boot partition contains `overlayroot=tmpfs` when it is set for the next boot.
+
+**To change the video, the settings or the packages**, switch the overlay off, make the changes, and switch it on again. Over SSH:
+
+```bash
+sudo raspi-config nonint disable_overlayfs
+sudo reboot
+# now / is writable and changes are kept, for example:
+#   copy the new clip to /opt/videoloop/video.mkv, edit /opt/videoloop/appsettings.json,
+#   or sudo apt update && sudo apt full-upgrade
+sudo systemctl restart videoloop
+sudo raspi-config nonint enable_overlayfs
+sudo reboot
+```
+
+Changes made while the overlay is on are lost at the next restart, and copying a large video while it is on fills RAM. Without SSH, take the card to a PC and delete `overlayroot=tmpfs` (and the space after it) from the single line in `cmdline.txt` to switch the overlay off for the next boot; put it back at the start of the line to switch it on again.
+
 ## Building the image
 
-The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which runs `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the current Raspberry Pi OS Lite (64-bit), installs mpv, alsa-utils and `VideoLoopHost`, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256`.
+The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which runs `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the current Raspberry Pi OS Lite (64-bit), installs mpv, alsa-utils, overlayroot (for the [read-only overlay](#read-only-overlay)) and `VideoLoopHost`, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256`.
 
 - **A release:** push a tag `image-vX.Y.Z` (for example `git tag image-v1.0.0 && git push origin image-v1.0.0`). The workflow attaches the image and its `.sha256` to a GitHub release with that tag, and the imager picks it up from then on. A tag containing `-` (for example `image-v1.0.0-rc1`) becomes a prerelease, which the imager ignores, so it is a safe way to test.
 - **A test build:** run the workflow by hand (Actions > image > Run workflow). The image is kept as a build artifact for 7 days instead of a release; download it and pass it with `--os-image`. The Run workflow button only appears once `image.yml` is on the default branch (`main`).
@@ -87,7 +118,8 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | `Audio` / `Volume` | true / 60 | Sound over HDMI, 0 to 100 |
 | `QuietBoot` | true | No rainbow, logos or boot text |
 | `DisableBluetooth` | true | Bluetooth off |
-| `AutoUpdates` | false | Installs unattended-upgrades (needs network) |
+| `AutoUpdates` | false | Installs unattended-upgrades (needs network). With the read-only overlay on, updates only last until the next restart, so set `ReadOnlyOverlay` to false if you want them |
+| `ReadOnlyOverlay` | true | After a successful first boot, mount the root file system read-only with writes in RAM (see [Read-only overlay](#read-only-overlay)) |
 | `MaxDiskSizeGb` | 64 | Biggest disk ever offered |
 
 ## Limits worth knowing
