@@ -350,7 +350,9 @@ cmd_fetch() {
   if [ -z "$suite" ]; then
     suite="$(sed -n 's/^os-codename: //p' "$list" | head -n1)"
   fi
-  [ -n "$suite" ] && [ "$suite" != unknown ] || die "the list names no os-codename; pass --suite (for example trixie)"
+  if [ -z "$suite" ] || [ "$suite" = unknown ]; then
+    die "the list names no os-codename; pass --suite (for example trixie)"
+  fi
   [[ "$suite" =~ ^[a-z]+$ ]] || die "odd suite name: $suite"
 
   mkdir -p "$out"
