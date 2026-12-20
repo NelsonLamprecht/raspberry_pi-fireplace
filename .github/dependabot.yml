@@ -1,0 +1,14 @@
+# Keeps the GitHub Actions in .github/workflows up to date. The workflows pin every action to a full commit SHA
+# (with the version in a comment) so a moved tag cannot change what runs; Dependabot opens a pull request
+# when a new version is released, updating the SHA and the comment together, so the pins do not go stale.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    # One pull request for all action updates of the week, instead of one per action.
+    groups:
+      actions:
+        patterns:
+          - '*'
