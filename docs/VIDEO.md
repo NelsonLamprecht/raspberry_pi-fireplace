@@ -74,7 +74,7 @@ Both together, with HEVC:
 dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\out\loop.mkv --codec hevc --fps 30 --crf 24
 ```
 
-**Then write the card.** Open the imager (see [IMAGER.md](IMAGER.md)) and choose `out\loop.mkv` as the **Video file** (on the command line: `--video .\out\loop.mkv`).
+**Then write the card.** Pass the clip to the imager with `--video .\out\loop.mkv` (or set `VideoPath` in `imager.json`); see [IMAGER.md](IMAGER.md).
 
 ## 3. One-time setup of the Pi
 

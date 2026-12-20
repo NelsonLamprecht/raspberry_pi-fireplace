@@ -49,7 +49,7 @@ dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --ou
 dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\out\loop.mkv --codec hevc --fps 30 --crf 24
 ```
 
-Then choose `out\loop.mkv` as the **Video file** in the imager (`--video .\out\loop.mkv`). More examples: [docs/VIDEO.md](docs/VIDEO.md#preparing-a-clip-examples).
+Then pass it to the imager with `--video .\out\loop.mkv` (or set `VideoPath` in `imager.json`). More examples: [docs/VIDEO.md](docs/VIDEO.md#preparing-a-clip-examples).
 
 ## What is in the repository
 
