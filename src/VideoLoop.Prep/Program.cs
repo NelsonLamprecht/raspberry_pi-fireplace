@@ -224,6 +224,19 @@ internal static class Program
             "-movflags", "+faststart", "-shortest", o.Out,
         });
 
+        // ffmpeg does not create folders: with "--out out/loop.mkv" on a fresh clone (out/ is not in git) it would
+        // fail with "No such file or directory" after the probe, so the output's folder is made here first. ffmpeg
+        // writes only this one file (+faststart rewrites it in place), so no other folder is needed.
+        try
+        {
+            EnsureOutputFolder(o.Out);
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine($"Could not create the folder for '{o.Out}': {e.Message}");
+            return 1;
+        }
+
         Console.WriteLine("Encoding (this can take a few minutes)...");
 
         // Everything is encoded in a single ffmpeg run (picture and sound together), so there is one
@@ -247,6 +260,22 @@ internal static class Program
         long size = new FileInfo(o.Out).Length;
         Console.WriteLine($"Done: {Path.GetFullPath(o.Out)}  ({size / 1048576.0:F0} MB, {outSeconds:F1} s, loops seamlessly)");
         return 0;
+    }
+
+    /// <summary>
+    /// Create the folder that <paramref name="outPath"/> goes into, if it does not exist yet. Returns the full path
+    /// of that folder, or null when there is none to make (a bare file name in the current folder, or a drive root).
+    /// </summary>
+    internal static string? EnsureOutputFolder(string outPath)
+    {
+        string? folder = Path.GetDirectoryName(Path.GetFullPath(outPath));
+        if (string.IsNullOrEmpty(folder))
+        {
+            return null;
+        }
+
+        Directory.CreateDirectory(folder);
+        return folder;
     }
 
     private static string Num(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);

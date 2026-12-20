@@ -20,10 +20,9 @@ Longer clips hide the loop better. If the clip is short, the repetition is easie
 
 ## 2. Prepare the clip
 
-From the repository folder (the output goes to `out/`, which git ignores; `mkdir` makes it on a fresh clone):
+From the repository folder (the output goes to `out/`, which git ignores; the tool creates the folder if it is missing):
 
 ```bash
-mkdir -p out
 dotnet run --project src/VideoLoop.Prep -c Release -- --input pexels-loop.mp4 --out out/loop.mkv
 ```
 
@@ -48,7 +47,7 @@ Preview `out/loop.mkv` on your PC with any video player set to repeat, and liste
 
 ### Preparing a clip: examples
 
-Run these from the repository root. They are written for Windows PowerShell; on Linux or macOS use `/` instead of `\`. Everything after `--` goes to the tool, not to `dotnet`. They read the default clip `video.mkv` and write to `out\`, which git ignores; make that folder first with `mkdir -Force out`.
+Run these from the repository root. They are written for Windows PowerShell; on Linux or macOS use `/` instead of `\`. Everything after `--` goes to the tool, not to `dotnet`. They read the default clip `video.mkv` and write to `out\`, which git ignores; the tool creates that folder if it is missing.
 
 **When you need to prepare a clip.** The Pi plays a file smoothly only if it can decode it in hardware. A source in a codec the Pi has no decoder for needs preparing; the main example is **AV1**, because the Pi 4 has no AV1 hardware decoder. Preparing re-encodes the clip to H.264 or HEVC, which the Pi can play.
 

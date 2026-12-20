@@ -6,7 +6,6 @@ Use any video clip you have the rights to: one you filmed yourself, or one with 
 
 ```bash
 # 1. on your PC (needs the .NET SDK and ffmpeg); output goes to out/, which git ignores
-mkdir -p out
 dotnet run --project src/VideoLoop.Prep -c Release -- --input pexels-loop.mp4 --out out/loop.mkv
 
 # 2. build the Pi host, copy to the Pi and install
@@ -26,8 +25,6 @@ Every card is traceable: the image carries a manifest (git commit, base image, e
 Prepare any clip the Pi cannot decode in hardware, such as AV1 (the Pi 4 has no AV1 hardware decoder). From the repository root, in PowerShell; the output goes to `out\`, which git ignores:
 
 ```powershell
-mkdir -Force out
-
 # H.264 (the default)
 dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\out\loop.mkv
 
