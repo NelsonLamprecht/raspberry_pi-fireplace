@@ -6,7 +6,7 @@ Two steps: **prepare** the clip on your PC (section 2), then **install** it on t
 
 ## 0. The clip
 
-Start from any video clip. The repository includes one default clip, `video.mkv`, stored with [Git LFS](https://git-lfs.com/). After cloning, run `git lfs install` and `git lfs pull` to download it; without Git LFS, `video.mkv` is only a small text pointer file, not a playable video. Any other `*.mp4`, `*.mov` or `*.mkv` file is git-ignored so nobody commits one by accident; to add another clip on purpose you would have to force-add it (`git add -f`).
+Use any video clip. The repository includes one default clip, `video.mkv`, stored with [Git LFS](https://git-lfs.com/). After cloning, run `git lfs install` and `git lfs pull` to download it; without Git LFS, `video.mkv` is only a small text pointer file, not a playable video. Any other `*.mp4`, `*.mov` or `*.mkv` file is git-ignored so nobody commits one by accident; to add another clip on purpose you would have to force-add it (`git add -f`).
 
 1. Get the clip in any format ffmpeg reads. 1920x1080 is enough, because the Pi plays 1080p; a 4K source only makes the preparation slower.
 2. Save it next to the repository, for example as `clip.mp4`.
