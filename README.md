@@ -16,6 +16,8 @@ ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./in
 
 Step by step, with settings and troubleshooting: **[docs/VIDEO.md](docs/VIDEO.md)**.
 
+Or skip the manual install: the **imager** writes Raspberry Pi OS straight to an SD card with the player, your video, Wi-Fi and SSH already set up, and mpv bundled so the first boot needs no network. It runs on Windows, macOS and Linux, with a window or on the command line: **[docs/IMAGER.md](docs/IMAGER.md)**.
+
 ## Preparing a clip
 
 Prepare any clip the Pi cannot decode in hardware, such as AV1 (the Pi 4 has no AV1 hardware decoder). From the repository root, in PowerShell:
@@ -32,8 +34,6 @@ dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --ou
 ```
 
 Then choose `loop.mkv` as the **Video file** in the imager. More examples: [docs/VIDEO.md](docs/VIDEO.md#preparing-a-clip-examples).
-
-Or skip the manual install: the **imager** writes Raspberry Pi OS straight to an SD card with the player, your video, Wi-Fi and SSH already set up, and mpv bundled so the first boot needs no network. It runs on Windows, macOS and Linux, with a window or on the command line: **[docs/IMAGER.md](docs/IMAGER.md)**.
 
 ## What is in the repository
 
