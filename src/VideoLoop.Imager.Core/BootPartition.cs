@@ -133,13 +133,22 @@ public static class BootPartition
             config.AppendLine("dtoverlay=disable-bt");
         }
 
+        // Settings under [all] apply to every Pi model, whatever section the file ended in. The fan block is taken
+        // out first and put back last, so a card prepared twice still has exactly one, at the end.
+        var path = Path.Combine(root, "config.txt");
+        var text = WithoutFanBlock(File.ReadAllText(path), removeOtherGpioFan: s.FanControl);
         if (config.Length > 0)
         {
-            // Settings under [all] apply to every Pi model, whatever section the file ended in.
-            var path = Path.Combine(root, "config.txt");
-            var existing = File.ReadAllText(path).ReplaceLineEndings("\n").TrimEnd('\n');
-            WriteText(path, existing + "\n\n# Added by the Video Loop imager\n[all]\n" + config.ToString().ReplaceLineEndings("\n"));
+            text = text.TrimEnd('\n') + "\n\n# Added by the Video Loop imager\n[all]\n" + config.ToString().ReplaceLineEndings("\n");
         }
+
+        text = text.TrimEnd('\n') + "\n";
+        if (s.FanControl)
+        {
+            text += "\n" + FanBlock(s);
+        }
+
+        WriteText(path, text);
 
         // Always mask Raspberry Pi OS's first-boot user wizard (cloud-init already creates the account). Masking
         // from cloud-init is too late (already queued, red "[FAILED]" on screen); systemd.mask= on the kernel
@@ -164,6 +173,69 @@ public static class BootPartition
         }
 
         WriteText(cmdlinePath, line + "\n");
+    }
+
+    /// <summary>First line of the imager's fan block in config.txt.</summary>
+    public const string FanBlockStart = "# videoloop: fan control";
+
+    /// <summary>Last line of the imager's fan block in config.txt.</summary>
+    public const string FanBlockEnd = "# videoloop: end fan control";
+
+    /// <summary>
+    /// The fan block for config.txt: the firmware's gpio-fan overlay switches the pin high above the temperature
+    /// and low again 10 °C below it.
+    /// </summary>
+    internal static string FanBlock(ImagerSettings s)
+    {
+        // The overlay takes the temperature in millidegrees Celsius (60 °C = 60000).
+        var milliDegrees = s.FanOnTemperatureC * 1000;
+        return $"{FanBlockStart}\n[all]\ndtoverlay=gpio-fan,gpiopin={s.FanGpioPin},temp={milliDegrees}\n{FanBlockEnd}\n";
+    }
+
+    /// <summary>
+    /// config.txt with Linux line endings and without the imager's fan block from an earlier run. With
+    /// <paramref name="removeOtherGpioFan"/>, other dtoverlay=gpio-fan lines go too, so the new block replaces
+    /// them instead of adding a second fan overlay.
+    /// </summary>
+    internal static string WithoutFanBlock(string config, bool removeOtherGpioFan)
+    {
+        var kept = new List<string>();
+        var inBlock = false;
+        foreach (var line in config.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var trimmed = line.Trim();
+            if (trimmed == FanBlockStart)
+            {
+                inBlock = true;
+                continue;
+            }
+
+            if (inBlock)
+            {
+                if (trimmed == FanBlockEnd)
+                {
+                    inBlock = false;
+                }
+
+                continue;
+            }
+
+            if (removeOtherGpioFan && IsGpioFanLine(trimmed))
+            {
+                continue;
+            }
+
+            kept.Add(line);
+        }
+
+        return string.Join("\n", kept);
+    }
+
+    /// <summary>True for "dtoverlay=gpio-fan" with or without parameters (",gpiopin=...").</summary>
+    private static bool IsGpioFanLine(string trimmed)
+    {
+        var compact = trimmed.Replace(" ", "", StringComparison.Ordinal);
+        return compact == "dtoverlay=gpio-fan" || compact.StartsWith("dtoverlay=gpio-fan,", StringComparison.Ordinal);
     }
 
     /// <summary>

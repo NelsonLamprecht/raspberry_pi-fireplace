@@ -76,6 +76,21 @@ static async Task<int> RunAsync(string[] args, CancellationToken cancel)
         settings.ImageTag = options.ImageTag;
     }
 
+    if (options.FanControl is not null)
+    {
+        settings.FanControl = options.FanControl.Value;
+    }
+
+    if (options.FanGpioPin is not null)
+    {
+        settings.FanGpioPin = options.FanGpioPin.Value;
+    }
+
+    if (options.FanOnTemperatureC is not null)
+    {
+        settings.FanOnTemperatureC = options.FanOnTemperatureC.Value;
+    }
+
     settings.AllowUnverifiedImage = options.AllowUnverified;
 
     var platform = DiskPlatform.Current;

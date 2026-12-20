@@ -16,6 +16,11 @@ public sealed class ImagerArguments
           --allow-unverified     write an --os-image that has no .sha256 (recorded in each card's provenance.json)
           --image-tag <tag>      write the image from this exact GitHub release, for example image-v1.2.0
                                  (overrides ImageTag in the settings; default: the newest release)
+          --fan / --no-fan       switch automatic fan control on or off (overrides FanControl; default: on)
+          --fan-pin <gpio>       BCM GPIO pin of the fan, 2 to 27 (overrides FanGpioPin; default: 14, the
+                                 official Pi 4 case fan)
+          --fan-temp <celsius>   temperature the fan switches on at, 40 to 85 (overrides FanOnTemperatureC;
+                                 default: 60)
           --config <file>        use this settings file (default: imager.json; it must exist when given)
           --list                 only show the disks and whether each may be written
           --help                 show this help
@@ -36,6 +41,15 @@ public sealed class ImagerArguments
     /// <summary>--allow-unverified: write an --os-image without a .sha256 to check it against.</summary>
     public bool AllowUnverified { get; private set; }
 
+    /// <summary>--fan (true) or --no-fan (false), or null when neither was given.</summary>
+    public bool? FanControl { get; private set; }
+
+    /// <summary>The pin named with --fan-pin, or null.</summary>
+    public int? FanGpioPin { get; private set; }
+
+    /// <summary>The temperature named with --fan-temp, or null.</summary>
+    public int? FanOnTemperatureC { get; private set; }
+
     /// <summary>--list: show the disks and stop.</summary>
     public bool List { get; private set; }
 
@@ -44,7 +58,8 @@ public sealed class ImagerArguments
 
     /// <summary>
     /// Reads the arguments. Throws <see cref="ArgumentException"/> for an unknown argument, an option given
-    /// twice, or an option whose value is missing.
+    /// twice, an option whose value is missing or not a whole number where one is needed, or --fan with --no-fan.
+    /// The fan pin and temperature ranges are checked later, with the settings (<see cref="ImagerSettings.Check"/>).
     /// </summary>
     public static ImagerArguments Parse(IReadOnlyList<string> args)
     {
@@ -91,6 +106,24 @@ public sealed class ImagerArguments
                     result.ImageTag = Value(args, ref i, name);
                     break;
 
+                case "--fan":
+                case "--no-fan":
+                    if (result.FanControl is not null)
+                    {
+                        throw new ArgumentException("--fan and --no-fan cannot both be given.");
+                    }
+
+                    result.FanControl = name == "--fan";
+                    break;
+
+                case "--fan-pin":
+                    result.FanGpioPin = IntValue(args, ref i, name);
+                    break;
+
+                case "--fan-temp":
+                    result.FanOnTemperatureC = IntValue(args, ref i, name);
+                    break;
+
                 default:
                     throw new ArgumentException($"Unknown argument '{arg}'.");
             }
@@ -112,5 +145,17 @@ public sealed class ImagerArguments
 
         i++;
         return args[i];
+    }
+
+    /// <summary>Like <see cref="Value"/>, for an option whose value must be a whole number.</summary>
+    private static int IntValue(IReadOnlyList<string> args, ref int i, string name)
+    {
+        var text = Value(args, ref i, name);
+        if (!int.TryParse(text, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number))
+        {
+            throw new ArgumentException($"{name} needs a whole number, not '{text}'.");
+        }
+
+        return number;
     }
 }

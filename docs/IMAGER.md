@@ -32,6 +32,9 @@ Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json
 | `--os-image <path\|url>` | Write this `.img` or `.img.xz` (a local file or an `https://` URL) instead of a release image (overrides `ImagePath`). It must have `<image>.sha256` next to it |
 | `--allow-unverified` | Write an `--os-image` that has no `.sha256` anyway. Only on the command line, never from `imager.json`; each card's `provenance.json` records it (`checks.unverifiedImageAllowed`, `checks.imageSha256Checked`) |
 | `--image-tag image-v1.2.0` | Write the image from exactly this release instead of the newest (overrides `ImageTag`; see [Pinning a release](#pinning-a-release)) |
+| `--fan` / `--no-fan` | Switch automatic fan control on or off (overrides `FanControl`) |
+| `--fan-pin 14` | BCM GPIO pin of the fan, 2 to 27 (overrides `FanGpioPin`) |
+| `--fan-temp 60` | Temperature in °C the fan switches on at, 40 to 85 (overrides `FanOnTemperatureC`) |
 | `--config other.json` | Use this settings file. When given, it must exist: the imager stops rather than carry on with the defaults |
 | `--list` | Show the disks and why any are refused |
 | `--help` | Show the options |
@@ -45,7 +48,7 @@ Anything else on the command line is an error, and a key in `imager.json` that i
 3. **Sets up the first boot** on the card's boot partition. Only this card's own files are added; the player, mpv and the first-boot script are already in the image.
    - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes). `user-data` runs the image's own `/opt/videoloop/firstboot.sh`, never a script from your PC.
    - `videoloop/`: the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, `asound.conf` for that HDMI port, and `provenance.json`, the record of how this card was written. `firstboot.sh` installs nothing: it copies these into place, switches the player on, deletes `video.mkv` from the boot partition, then switches on the [read-only overlay](#read-only-overlay) and restarts the Pi once. On a card written with a stock Raspberry Pi OS image, or with a Video Loop image older than the baked-in first-boot script, it stops with a clear message.
-   - `config.txt` and `cmdline.txt`: quiet boot and Bluetooth off, if chosen.
+   - `config.txt` and `cmdline.txt`: quiet boot and Bluetooth off, if chosen, and fan control (on by default): a `dtoverlay=gpio-fan,gpiopin=14,temp=60000` line in a `# videoloop: fan control` block at the end of `config.txt`. Preparing a card again replaces the block (and any other `dtoverlay=gpio-fan` line) rather than adding a second one.
    - `videoloop/no-overlay.txt`, only when `ReadOnlyOverlay` is false: tells `firstboot.sh` to leave the root file system writable.
 
 4. **Keeps a record** of the card on your PC as `out/cards/<UTC time>-<hostname>.json` in the repository (`out/` is ignored by git), the same JSON as the card's `provenance.json`. Run with `sudo` on macOS or Linux, these files belong to root.
@@ -248,6 +251,9 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | `Audio` / `Volume` | true / 60 | Sound over HDMI, 0 to 100 |
 | `QuietBoot` | true | No rainbow, logos or boot text |
 | `DisableBluetooth` | true | Bluetooth off |
+| `FanControl` | true | The firmware switches a fan on above `FanOnTemperatureC` and off 10 °C below it (`gpio-fan` overlay). Harmless on a Pi without a fan; `--no-fan` or false leaves `config.txt` without it |
+| `FanGpioPin` | 14 | BCM GPIO pin that switches the fan, 2 to 27. The official Raspberry Pi 4 case fan uses GPIO 14 |
+| `FanOnTemperatureC` | 60 | Temperature in °C the fan switches on at, 40 to 85 |
 | `AutoUpdates` | false | Installs unattended-upgrades (needs network). Only allowed with `ReadOnlyOverlay` false: with the overlay on, every update would be written to RAM and lost at the next restart, so the imager refuses the combination before touching a card |
 | `ReadOnlyOverlay` | true | After a successful first boot, mount the root file system read-only with writes in RAM (see [Read-only overlay](#read-only-overlay)) |
 | `MaxDiskSizeGb` | 64 | Biggest disk ever offered |
