@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Everything the imager does, shared by the command-line tool (VideoLoop.Imager) and the window
-       (VideoLoop.Imager.Gui): get Raspberry Pi OS, bundle mpv for an offline first boot, write a card on
-       Windows, macOS or Linux, and add the player, the video and the cloud-init first-boot files. -->
+  <!-- Everything the imager does, used by the command-line tool (VideoLoop.Imager): get Raspberry Pi OS,
+       bundle mpv for an offline first boot, write a card on Windows, macOS or Linux, and add the player,
+       the video and the cloud-init first-boot files. -->
   <PropertyGroup>
     <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
     <TargetFramework>$(VideoLoopTfm)</TargetFramework>

@@ -2,7 +2,7 @@
 
 The imager turns a blank SD card into a ready video loop player in one step. It writes **Raspberry Pi OS Lite (64-bit)** to the card, then adds the player, your video, and the settings the Pi applies on its first boot (hostname, log-in, SSH, Wi-Fi, time zone). Put the card in the Pi, power it on, and a few minutes later the video plays, with no keyboard, screen setup or network needed.
 
-It runs on **Windows, macOS and Linux**, as a window (`VideoLoopImager`) or on the command line (`videoloop-imager`). Both do the same thing.
+It runs on **Windows, macOS and Linux**, on the command line (`videoloop-imager`).
 
 > Status: built and unit tested, but **not yet run against a real SD card or Pi**. Treat the first card as a test.
 
@@ -16,17 +16,15 @@ It runs on **Windows, macOS and Linux**, as a window (`VideoLoopImager`) or on t
 
 Writing a whole disk needs administrator rights.
 
-| System | Window | Command line |
-| --- | --- | --- |
-| Windows | `dotnet run --project src/VideoLoop.Imager.Gui` (asks for administrator) | `dotnet run --project src/VideoLoop.Imager` from an administrator terminal |
-| macOS | `sudo dotnet run --project src/VideoLoop.Imager.Gui` | `sudo dotnet run --project src/VideoLoop.Imager` |
-| Linux | `sudo -E dotnet run --project src/VideoLoop.Imager.Gui` (`-E` keeps your display) | `sudo dotnet run --project src/VideoLoop.Imager` |
+| System | Command |
+| --- | --- |
+| Windows | `dotnet run --project src/VideoLoop.Imager` from an administrator terminal |
+| macOS | `sudo dotnet run --project src/VideoLoop.Imager` |
+| Linux | `sudo dotnet run --project src/VideoLoop.Imager` |
 
-`dotnet publish src/VideoLoop.Imager.Gui -c Release -r win-x64` (or `osx-arm64`, `linux-x64`) makes a single program to keep or share.
+`dotnet publish src/VideoLoop.Imager -c Release -r win-x64` (or `osx-arm64`, `linux-x64`) makes a single program to keep or share.
 
-In the window: choose the video, fill in the Pi's details, pick the SD card, type `ERASE`, press **Write card**. For the next Pi, put in the next card, press **Refresh**, and the hostname has already moved on to the next number.
-
-On the command line, settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json`). Useful options: `--video clip.mp4`, `--list` (show the disks and why any are refused), `--config other.json`. It asks for passwords each time and never saves them.
+Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json`). Useful options: `--video clip.mp4`, `--list` (show the disks and why any are refused), `--config other.json`. It asks for passwords each time and never saves them.
 
 ## What it does
 
@@ -47,7 +45,7 @@ A mistake here wipes a disk, so the imager only offers a disk when every check p
 - It must be removable: an SD card reader or USB stick. USB hard disks and SSDs are refused.
 - It must not hold the running system or the imager itself. On Windows, Disk 0 is always refused too. On Linux, anything mounted outside `/media`, `/run/media` or `/mnt`, used as swap, or part of LVM, RAID or encryption is refused.
 - It must be no bigger than 64 GB (`MaxDiskSizeGb`), so an external backup drive can never be picked.
-- You confirm by typing `ERASE` (`ERASE <disk>` on the command line), and the disk is checked again right before writing in case the card was swapped.
+- You confirm by typing `ERASE <disk>`, and the disk is checked again right before writing in case the card was swapped.
 
 Refused disks are still listed, with the reason, so you can see why a reader is not offered.
 
@@ -55,7 +53,7 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 
 - The **Wi-Fi password** is never written anywhere. The card holds the 256-bit WPA2 key derived from it, the same one `wpa_passphrase` calculates. That key still lets someone with the card join that one network, but your password, which you may use elsewhere, is not on it.
 - The **log-in password** (optional) goes on the card only as a SHA-512 crypt hash, as in `/etc/shadow`. Without one, the account can only be reached with your SSH key.
-- Neither is saved on your PC. The window remembers the other settings in your user settings folder; `imager.json` is ignored by git.
+- Neither is saved on your PC. The other settings live in `imager.json`, which is ignored by git.
 
 ## Settings
 
