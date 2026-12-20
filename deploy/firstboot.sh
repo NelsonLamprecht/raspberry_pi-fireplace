@@ -16,7 +16,12 @@
 # the payload folder as firstboot-log.txt.
 set -euo pipefail
 HERE="${1:-/boot/firmware/videoloop}"
+# Keep the original stdout and stderr (the boot log) as fd 3 and 4, so the EXIT trap can switch back to them,
+# which closes the pipe into tee, and then wait for tee to finish writing the log file before copying it.
+exec 3>&1 4>&2
 exec > >(tee -a /var/log/videoloop-firstboot.log) 2>&1
+# $! is the process substitution's tee (bash 4.4 and newer can wait for it).
+TEE_PID=$!
 
 # ----- What the person in front of the TV sees -----
 # The Pi usually has no network and nobody logs in, so progress is shown three ways:
@@ -102,6 +107,13 @@ write_diagnostics() {
     status "FAILED (exit code $rc). Details: /boot/firmware/videoloop/firstboot-log.txt - read it on a PC or log in and run: sudo cat /var/log/videoloop-firstboot.log"
   fi
 
+  # Flush the log before copying it: everything above went through the pipe into tee, which may not have
+  # written the last lines (often the error itself) to /var/log/videoloop-firstboot.log yet. Pointing stdout
+  # and stderr back at the originals closes this script's end of the pipe, tee then sees end-of-input, writes
+  # what is left and exits, and wait returns once it has. "|| true": a tee that already exited is fine.
+  exec 1>&3 2>&4
+  wait "$TEE_PID" 2>/dev/null || true
+
   {
     echo "Video Loop first boot diagnostics"
     echo "Exit status: $rc"
@@ -161,6 +173,10 @@ fi
 image_commit="$(grep -m1 '^commit: ' /opt/videoloop/image-manifest.txt 2>/dev/null || true)"
 echo "Image manifest ${image_commit:-commit: (no /opt/videoloop/image-manifest.txt in this image)}"
 
+# Remember which boot the setup ran in, so boot-status.sh (see "Read-only root" below) can tell the first boot
+# from the next one even when the clock is wrong (the Pi 4 has no battery-backed clock).
+cat /proc/sys/kernel/random/boot_id > /opt/videoloop/firstboot-boot-id 2>/dev/null || true
+
 # Always overwrite: these settings belong to this card (the image only carries defaults).
 install -m 0644 "$HERE/appsettings.json" /opt/videoloop/appsettings.json
 install -m 0644 "$HERE/asound.conf" /etc/asound.conf
@@ -200,6 +216,13 @@ chmod 0644 "$VIDEO_TMP"
 mv -f "$VIDEO_TMP" /opt/videoloop/video.mkv
 
 status "Starting the video loop..."
+
+# The player's event log on the boot partition (see EventsLogPath in appsettings.json): one line per player
+# start, restart and failure, which survives power cuts even with the read-only overlay on. The player runs as
+# the unprivileged videoloop user and cannot write to the FAT boot partition (it belongs to root), so systemd
+# opens these two files for it (OpenFile= in videoloop.service). OpenFile= does not create files, so they are
+# created here, empty, as root.
+touch "$HERE/events.log" "$HERE/events.log.1" || echo "WARNING: could not create $HERE/events.log; the player's event log is off."
 
 # The video player owns the screen on tty1, so switch off the login prompt there. videoloop.service is in
 # the image but not enabled, so a card that never ran this setup does not start a player with no video.
@@ -250,6 +273,10 @@ elif ! command -v raspi-config >/dev/null; then
 elif [ "$(dpkg-query -W -f='${db:Status-Status}' overlayroot 2>/dev/null || true)" != installed ]; then
   echo "WARNING: read-only overlay not enabled: the overlayroot package is not in this image (rebuild it with deploy/build-image.sh)."
 else
+  # Records on the next boot whether the overlay really came up (videoloop/boot2-status.txt). Enabled now,
+  # while / is still writable, so the enable survives in the overlay's lower layer. Information only.
+  systemctl enable videoloop-boot-status.service \
+    || echo "WARNING: could not enable videoloop-boot-status.service; boot2-status.txt will not be written."
   status "Switching on the read-only overlay..."
   if raspi-config nonint enable_overlayfs && [ "$(raspi-config nonint get_overlay_conf)" = 0 ]; then
     overlay=yes

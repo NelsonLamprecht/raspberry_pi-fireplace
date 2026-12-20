@@ -433,3 +433,7 @@ FodyWeavers.xsd
 
 # Imager settings: personal (Wi-Fi name and so on). The template is src/VideoLoop.Imager/imager.example.json
 imager.json
+
+# The pinned Raspberry Pi OS base image (URL, SHA-256, release date) holds no secrets and must be tracked, despite
+# the *.env rule above.
+!deploy/base-image.env

@@ -4,15 +4,25 @@
 # Normally run by GitHub Actions (.github/workflows/image.yml); it also works on any arm64 Linux machine, or
 # on x86-64 with qemu-user-static/binfmt set up for aarch64.
 #
-#   sudo deploy/build-image.sh --host <publish dir> --out <dir> --version <v> [--base-image <file.img.xz>] [--extra-mb N]
+#   sudo deploy/build-image.sh --host <publish dir> --out <dir> --version <v>
+#        [--latest | --base-image <file.img.xz> [--base-sha256 <hex> | --allow-unverified-base]] [--extra-mb N]
 #
 #   --host        output of "dotnet publish src/VideoLoop.Host -c Release -r linux-arm64" (VideoLoopHost and
 #                 appsettings.json)
 #   --out         where the finished videoloop-<version>-<release date>-arm64-lite.img.xz, its .sha256 and its
 #                 .manifest.txt go; the downloaded base image is cached in <out>/cache
 #   --version     version written into the image (/opt/videoloop/IMAGE-VERSION) and the file name
-#   --base-image  use this Raspberry Pi OS Lite arm64 .img.xz instead of downloading the current one
+#   --latest      look up the current Raspberry Pi OS Lite arm64 image in Raspberry Pi's OS list instead of
+#                 using the one pinned in deploy/base-image.env, and print the lines to paste into that file
+#   --base-image  use this Raspberry Pi OS Lite arm64 .img.xz instead of downloading one. It must be checked:
+#                 give its SHA-256 with --base-sha256, or put <file>.sha256 (sha256sum format) next to it
+#   --base-sha256 the expected SHA-256 of the --base-image file
+#   --allow-unverified-base  use --base-image without any SHA-256 to check it against (recorded in the manifest)
 #   --extra-mb    how much to grow the root partition by, in MB (default 1024)
+#
+# Base image: by default the image pinned in deploy/base-image.env (URL, SHA-256, release date), so the starting
+# point of every build is chosen in a reviewed commit. The manifest's base-image-mode line says which of
+# pinned, latest or local was used.
 #
 # videoloop.service is installed but NOT enabled: firstboot.sh (baked into the image as
 # /opt/videoloop/firstboot.sh and run by cloud-init on the card's first boot) enables it once the card's own
@@ -33,13 +43,18 @@ OS_LIST_URL=https://downloads.raspberrypi.com/os_list_imagingutility_v4.json
 
 usage() {
   cat <<'USAGE'
-Usage: sudo deploy/build-image.sh --host <publish dir> --out <dir> --version <v> [--base-image <file.img.xz>] [--extra-mb N]
+Usage: sudo deploy/build-image.sh --host <publish dir> --out <dir> --version <v>
+            [--latest | --base-image <file.img.xz> [--base-sha256 <hex> | --allow-unverified-base]] [--extra-mb N]
 
 Builds a Raspberry Pi OS Lite arm64 image with mpv, alsa-utils and VideoLoopHost preinstalled.
   --host        dotnet publish output for linux-arm64 (VideoLoopHost, appsettings.json)
   --out         output directory for the .img.xz, .sha256 and .manifest.txt (base image cached in <out>/cache)
   --version     version string written to /opt/videoloop/IMAGE-VERSION and the file name
-  --base-image  local Raspberry Pi OS Lite arm64 .img.xz to start from (default: download the current one)
+  --latest      use the current Raspberry Pi OS Lite arm64 image from Raspberry Pi's OS list instead of the one
+                pinned in deploy/base-image.env, and print the values to paste into that file
+  --base-image  local Raspberry Pi OS Lite arm64 .img.xz to start from
+  --base-sha256 expected SHA-256 of --base-image (default: read <file>.sha256 next to it)
+  --allow-unverified-base  use --base-image without a SHA-256 check
   --extra-mb    MB to grow the root partition by (default 1024)
   --help        show this help
 USAGE
@@ -54,6 +69,10 @@ HOST_DIR=""
 OUT=""
 VERSION=""
 BASE_IMAGE=""
+BASE_SHA256_GIVEN=""
+ALLOW_UNVERIFIED_BASE=no
+LATEST=no
+BASE_IMAGE_ENV="$REPO/deploy/base-image.env"
 # Room for mpv and its libraries (about 300-400 MB installed) plus a comfortable margin.
 EXTRA_MB=1024
 
@@ -64,6 +83,9 @@ while [ $# -gt 0 ]; do
     --out) [ $# -ge 2 ] || die "--out needs a value"; OUT="$2"; shift 2 ;;
     --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION="$2"; shift 2 ;;
     --base-image) [ $# -ge 2 ] || die "--base-image needs a value"; BASE_IMAGE="$2"; shift 2 ;;
+    --base-sha256) [ $# -ge 2 ] || die "--base-sha256 needs a value"; BASE_SHA256_GIVEN="$2"; shift 2 ;;
+    --allow-unverified-base) ALLOW_UNVERIFIED_BASE=yes; shift ;;
+    --latest) LATEST=yes; shift ;;
     --extra-mb) [ $# -ge 2 ] || die "--extra-mb needs a value"; EXTRA_MB="$2"; shift 2 ;;
     *) usage >&2; die "unknown argument: $1" ;;
   esac
@@ -76,6 +98,19 @@ done
 [ -n "$VERSION" ] || die "--version is required"
 [[ "$EXTRA_MB" =~ ^[0-9]+$ ]] || die "--extra-mb must be a whole number of MB"
 [[ "$VERSION" =~ ^[A-Za-z0-9._+-]+$ ]] || die "--version may only contain letters, digits and . _ + -"
+if [ "$LATEST" = yes ] && [ -n "$BASE_IMAGE" ]; then
+  die "--latest and --base-image both choose the base image; use one of them"
+fi
+if [ -z "$BASE_IMAGE" ] && { [ -n "$BASE_SHA256_GIVEN" ] || [ "$ALLOW_UNVERIFIED_BASE" = yes ]; }; then
+  die "--base-sha256 and --allow-unverified-base only apply to --base-image"
+fi
+if [ -n "$BASE_SHA256_GIVEN" ] && [ "$ALLOW_UNVERIFIED_BASE" = yes ]; then
+  die "--base-sha256 and --allow-unverified-base contradict each other; use one of them"
+fi
+if [ -n "$BASE_SHA256_GIVEN" ]; then
+  BASE_SHA256_GIVEN="${BASE_SHA256_GIVEN,,}"
+  [[ "$BASE_SHA256_GIVEN" =~ ^[0-9a-f]{64}$ ]] || die "--base-sha256 must be 64 hex digits"
+fi
 
 # The image's programs are arm64, so chroot into it only works on arm64 or with qemu emulation registered.
 if [ "$(uname -m)" != aarch64 ] && [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
@@ -88,7 +123,7 @@ done
 
 [ -f "$HOST_DIR/VideoLoopHost" ] || die "not found: $HOST_DIR/VideoLoopHost (dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o <dir>)"
 [ -f "$HOST_DIR/appsettings.json" ] || die "not found: $HOST_DIR/appsettings.json"
-for f in asound.conf videoloop.service firstboot.sh; do
+for f in asound.conf videoloop.service firstboot.sh journald-videoloop.conf videoloop-boot-status.service boot-status.sh; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
 done
 
@@ -140,8 +175,41 @@ WORK="$OUT/work"
 mkdir -p "$WORK"
 
 # ----- Base image -----
+# Three ways to choose it, recorded in the manifest as base-image-mode:
+#   pinned  (default)    the URL, SHA-256 and release date in deploy/base-image.env
+#   latest  (--latest)   whatever Raspberry Pi's OS list names as current today; prints the values to pin
+#   local   (--base-image) a file on this machine, checked against a SHA-256 unless --allow-unverified-base
 EXTRACT_SHA256=""
+EXPECTED_BASE_SHA256=""
+BASE_VERIFIED=yes
+
+is_sha256() {
+  [[ "$1" =~ ^[0-9a-f]{64}$ ]]
+}
+
+# Reads one KEY=value line from deploy/base-image.env. The file is parsed, never sourced, so a stray line in
+# it can never run as a command during a root build. Prints the value (empty when the key is missing).
+env_value() {
+  local key="$1" line
+  line="$(grep -E "^${key}=" "$BASE_IMAGE_ENV" | tail -n 1 || true)"
+  printf '%s' "${line#*=}" | tr -d '\r'
+}
+
+# Downloads $1 into the cache as $2 unless a cached copy already has SHA-256 $3 (when $3 is given). A cached file
+# with the wrong SHA-256 (a broken earlier download) is fetched again; the caller checks the result.
+fetch_base() {
+  local url="$1" target="$2" want="${3:-}"
+  if [ -f "$target" ] && [ -n "$want" ] && [ "$(sha256sum "$target" | cut -d' ' -f1)" = "$want" ]; then
+    echo "Using cached $target"
+    return 0
+  fi
+  echo "Downloading $url"
+  curl -fL --retry 3 -o "$target.part" "$url"
+  mv -f "$target.part" "$target"
+}
+
 if [ -n "$BASE_IMAGE" ]; then
+  BASE_MODE=local
   [ -f "$BASE_IMAGE" ] || die "base image not found: $BASE_IMAGE"
   BASE_NAME="$(basename "$BASE_IMAGE")"
   # Recorded in the manifest; a local file has no download address.
@@ -152,7 +220,23 @@ if [ -n "$BASE_IMAGE" ]; then
   else
     RELEASE_DATE=custom
   fi
-else
+
+  # A local file must be checked against a SHA-256 from somewhere else: --base-sha256, or <file>.sha256 in the
+  # usual "sha256sum" format ("<hex>  <name>"; only the first word is used). Without one the build stops unless
+  # --allow-unverified-base says it is deliberate, and the manifest then says "unverified".
+  if [ -n "$BASE_SHA256_GIVEN" ]; then
+    EXPECTED_BASE_SHA256="$BASE_SHA256_GIVEN"
+  elif [ -f "$BASE_IMAGE.sha256" ]; then
+    EXPECTED_BASE_SHA256="$(awk 'NR == 1 { print tolower($1) }' "$BASE_IMAGE.sha256")"
+    is_sha256 "$EXPECTED_BASE_SHA256" || die "$BASE_IMAGE.sha256 does not start with a SHA-256 (64 hex digits)"
+  elif [ "$ALLOW_UNVERIFIED_BASE" = yes ]; then
+    BASE_VERIFIED=no
+    echo "WARNING: --allow-unverified-base: $BASE_NAME is used without a SHA-256 check; the manifest records it as unverified." >&2
+  else
+    die "no SHA-256 to check $BASE_IMAGE against: pass --base-sha256 <hex>, put $BASE_NAME.sha256 next to it, or pass --allow-unverified-base"
+  fi
+elif [ "$LATEST" = yes ]; then
+  BASE_MODE=latest
   echo "Looking up the current Raspberry Pi OS Lite (64-bit) in $OS_LIST_URL"
   OS_JSON="$(curl -fsSL --retry 3 "$OS_LIST_URL")"
   ENTRY="$(jq -c '[.. | objects | select((.url? // "") | contains("/raspios_lite_arm64/"))][0]' <<<"$OS_JSON")"
@@ -163,7 +247,8 @@ else
   URL="$(jq -r '.url' <<<"$ENTRY")"
   RELEASE_DATE="$(jq -r '.release_date // "unknown"' <<<"$ENTRY")"
   DOWNLOAD_SIZE="$(jq -r '.image_download_size // empty' <<<"$ENTRY")"
-  EXTRACT_SHA256="$(jq -r '.extract_sha256 // empty' <<<"$ENTRY")"
+  EXPECTED_BASE_SHA256="$(jq -r '.image_download_sha256 // empty' <<<"$ENTRY" | tr 'A-F' 'a-f')"
+  EXTRACT_SHA256="$(jq -r '.extract_sha256 // empty' <<<"$ENTRY" | tr 'A-F' 'a-f')"
   # The prep tool configures the card through cloud-init (user-data on the boot partition), so the base
   # image must be one that runs cloud-init on first boot.
   jq -e '(.init_format // "") | tostring | contains("cloudinit")' <<<"$ENTRY" >/dev/null \
@@ -171,23 +256,63 @@ else
 
   BASE_NAME="$(basename "$URL")"
   BASE_IMAGE="$OUT/cache/$BASE_NAME"
-  if [ -f "$BASE_IMAGE" ] && [ -n "$DOWNLOAD_SIZE" ] && [ "$(stat -c %s "$BASE_IMAGE")" = "$DOWNLOAD_SIZE" ]; then
-    echo "Using cached $BASE_IMAGE"
-  else
-    echo "Downloading $URL"
-    curl -fL --retry 3 -o "$BASE_IMAGE.part" "$URL"
-    mv -f "$BASE_IMAGE.part" "$BASE_IMAGE"
-  fi
+  fetch_base "$URL" "$BASE_IMAGE" "$EXPECTED_BASE_SHA256"
   if [ -n "$DOWNLOAD_SIZE" ]; then
     actual="$(stat -c %s "$BASE_IMAGE")"
     [ "$actual" = "$DOWNLOAD_SIZE" ] || die "downloaded size $actual does not match image_download_size $DOWNLOAD_SIZE"
   fi
+  if [ -z "$EXPECTED_BASE_SHA256" ]; then
+    # Only the size (above) and, when published, extract_sha256 (after decompressing) are checked then.
+    BASE_VERIFIED=no
+    echo "WARNING: the OS list publishes no image_download_sha256 for $BASE_NAME." >&2
+  fi
   BASE_URL="$URL"
+else
+  BASE_MODE=pinned
+  [ -f "$BASE_IMAGE_ENV" ] || die "not found: $BASE_IMAGE_ENV (it pins the base image; run once with --latest to get its values)"
+  BASE_URL="$(env_value BASE_IMAGE_URL)"
+  EXPECTED_BASE_SHA256="$(env_value BASE_IMAGE_SHA256)"
+  RELEASE_DATE="$(env_value BASE_IMAGE_RELEASE_DATE)"
+  EXTRACT_SHA256="$(env_value BASE_IMAGE_EXTRACT_SHA256)"
+
+  # The file ships with PLACEHOLDER values until someone with access to downloads.raspberrypi.com fills it in.
+  # Stop with the way out instead of failing later on a download of "PLACEHOLDER".
+  if [[ "$BASE_URL$EXPECTED_BASE_SHA256$RELEASE_DATE" == *PLACEHOLDER* ]] || [ -z "$BASE_URL" ] || [ -z "$EXPECTED_BASE_SHA256" ] || [ -z "$RELEASE_DATE" ]; then
+    die "deploy/base-image.env still holds placeholder values, so there is no pinned base image yet. Run this script once with --latest: it builds from the current Raspberry Pi OS Lite image and prints the BASE_IMAGE_* lines to paste into deploy/base-image.env. Commit that, then build without --latest."
+  fi
+  # A placeholder in the optional extract value only means "not known".
+  if [ "$EXTRACT_SHA256" = PLACEHOLDER ]; then
+    EXTRACT_SHA256=""
+  fi
+  # sha256sum prints lowercase; accept values pasted in uppercase too.
+  EXPECTED_BASE_SHA256="${EXPECTED_BASE_SHA256,,}"
+  EXTRACT_SHA256="${EXTRACT_SHA256,,}"
+  [[ "$BASE_URL" == https://downloads.raspberrypi.com/* ]] || die "BASE_IMAGE_URL in deploy/base-image.env must start with https://downloads.raspberrypi.com/ (got: $BASE_URL)"
+  is_sha256 "$EXPECTED_BASE_SHA256" || die "BASE_IMAGE_SHA256 in deploy/base-image.env must be 64 hex digits"
+  [[ "$RELEASE_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "BASE_IMAGE_RELEASE_DATE in deploy/base-image.env must look like 2025-05-13"
+  if [ -n "$EXTRACT_SHA256" ]; then
+    is_sha256 "$EXTRACT_SHA256" || die "BASE_IMAGE_EXTRACT_SHA256 in deploy/base-image.env must be 64 hex digits or empty"
+  fi
+
+  BASE_NAME="$(basename "$BASE_URL")"
+  [[ "$BASE_NAME" =~ ^[A-Za-z0-9._-]+\.img\.xz$ ]] || die "BASE_IMAGE_URL in deploy/base-image.env must end in a plain <name>.img.xz"
+  BASE_IMAGE="$OUT/cache/$BASE_NAME"
+  fetch_base "$BASE_URL" "$BASE_IMAGE" "$EXPECTED_BASE_SHA256"
 fi
 # The SHA-256 of the compressed base image exactly as it was used, so the manifest pins the starting point
 # even if Raspberry Pi later replaces the file behind the same URL.
 BASE_SHA256="$(sha256sum "$BASE_IMAGE" | cut -d' ' -f1)"
-echo "Base image: $BASE_NAME (release $RELEASE_DATE, SHA-256 $BASE_SHA256)"
+if [ -n "$EXPECTED_BASE_SHA256" ]; then
+  if [ "$BASE_SHA256" != "$EXPECTED_BASE_SHA256" ]; then
+    # A broken download is removed so the next run fetches it again; a local file is never deleted.
+    if [ "$BASE_MODE" != local ]; then
+      rm -f "$BASE_IMAGE"
+    fi
+    die "$BASE_NAME has SHA-256 $BASE_SHA256 but $EXPECTED_BASE_SHA256 was expected"
+  fi
+  echo "Base image SHA-256 matches."
+fi
+echo "Base image: $BASE_NAME ($BASE_MODE, release $RELEASE_DATE, SHA-256 $BASE_SHA256)"
 
 # ----- Prepare a working copy, grown to make room for the packages -----
 IMG="$WORK/work.img"
@@ -240,6 +365,12 @@ for d in dev dev/pts proc sys; do
   mount --bind "/$d" "$MNT/$d"
 done
 
+# The imager configures each card through cloud-init (user-data on the boot partition runs firstboot.sh), so a
+# base image without cloud-init would boot to a login prompt and never set itself up. Raspberry Pi OS Trixie
+# and newer ship /etc/cloud; a --base-image that lacks it (Bookworm or older, or some other OS) is refused here
+# instead of producing an image whose cards silently do nothing.
+[ -d "$MNT/etc/cloud" ] || die "the base image has no /etc/cloud, so cloud-init is not installed: use Raspberry Pi OS Lite (64-bit) Trixie or newer"
+
 # ----- Make the chroot usable for apt -----
 # resolv.conf is usually a symlink in the image; move it aside (mv keeps the symlink) and restore it later.
 SAVED_SUFFIX=.videoloop-saved
@@ -279,6 +410,21 @@ in_chroot update-initramfs -u -k all
 for initrd in "$MNT"/boot/initrd.img-*; do
   in_chroot lsinitramfs "/boot/${initrd##*/}" | grep overlayroot >/dev/null || die "overlayroot is missing from $initrd"
 done
+# The Pi's firmware does not load /boot/initrd.img-*: it loads the copy on the boot partition that
+# config.txt's auto_initramfs names, "initramfs8" for the Pi 4 (and Pi 3/Zero 2 W, 64-bit) and "initramfs_2712"
+# for the Pi 5. Raspberry Pi OS's initramfs hook copies the rebuilt image there; check those copies too, because
+# an initramfs without overlayroot boots normally but silently ignores overlayroot=tmpfs, leaving the root file
+# system writable while firstboot.sh reports the overlay as switched on. initramfs8 is required (this image is
+# for the Pi 4); initramfs_2712 is checked when present.
+[ -f "$MNT/boot/firmware/initramfs8" ] || die "/boot/firmware/initramfs8 is missing after update-initramfs: the Pi 4 would boot without an initramfs and so without the overlay"
+for initrd in /boot/firmware/initramfs8 /boot/firmware/initramfs_2712; do
+  if [ ! -f "$MNT$initrd" ]; then
+    continue
+  fi
+
+  in_chroot lsinitramfs "$initrd" | grep overlayroot >/dev/null || die "overlayroot is missing from $initrd (the initramfs the firmware actually loads)"
+  echo "Checked: overlayroot is in $initrd"
+done
 
 # Same user and groups as install.sh and videoloop.service (User=videoloop, Group=videoloop,
 # SupplementaryGroups=video render audio input tty).
@@ -297,6 +443,15 @@ install -m 0644 "$HOST_DIR/appsettings.json" "$MNT/opt/videoloop/appsettings.jso
 install -m 0644 "$REPO/deploy/asound.conf" "$MNT/etc/asound.conf"
 # Installed but not enabled: firstboot.sh enables it once the video is in place.
 install -m 0644 "$REPO/deploy/videoloop.service" "$MNT/etc/systemd/system/videoloop.service"
+# The overlay keeps / in RAM, so a persistent journal (/var/log/journal) would only fill RAM and be lost at
+# power-off anyway: keep the journal in RAM on purpose and cap it (see the file for the numbers).
+install -d -m 0755 "$MNT/etc/systemd/journald.conf.d"
+install -m 0644 "$REPO/deploy/journald-videoloop.conf" "$MNT/etc/systemd/journald.conf.d/videoloop.conf"
+# Records, once, on the boot after the first boot, whether the read-only overlay really came up (written to
+# videoloop/boot2-status.txt on the boot partition). Installed but not enabled: firstboot.sh enables it just
+# before it switches the overlay on.
+install -m 0755 "$REPO/deploy/boot-status.sh" "$MNT/opt/videoloop/boot-status.sh"
+install -m 0644 "$REPO/deploy/videoloop-boot-status.service" "$MNT/etc/systemd/system/videoloop-boot-status.service"
 # The first-boot script travels inside the image, so a card always runs the script that was built (and is
 # recorded in the manifest) with this image, never whatever happens to be in the imager's working copy.
 # The imager's cloud-init user-data runs it as: bash /opt/videoloop/firstboot.sh /boot/firmware/videoloop
@@ -304,7 +459,7 @@ install -m 0755 "$REPO/deploy/firstboot.sh" "$MNT/opt/videoloop/firstboot.sh"
 
 cat > "$MNT/opt/videoloop/IMAGE-VERSION" <<EOF
 version: $VERSION
-base image: $BASE_NAME
+base image: $BASE_NAME ($BASE_MODE)
 base release date: $RELEASE_DATE
 built (UTC): $BUILT_UTC
 commit: $COMMIT
@@ -323,6 +478,8 @@ commit: $COMMIT
 builder: $BUILDER
 ci-run: ${CI_RUN:-none}
 built-utc: $BUILT_UTC
+base-image-mode: $BASE_MODE
+base-image-verified: $BASE_VERIFIED
 base-image-name: $BASE_NAME
 base-image-url: $BASE_URL
 base-image-sha256: $BASE_SHA256
@@ -333,6 +490,9 @@ appsettings-sha256: $(sha256sum "$HOST_DIR/appsettings.json" | cut -d' ' -f1)
 firstboot-sha256: $(sha256sum "$REPO/deploy/firstboot.sh" | cut -d' ' -f1)
 videoloop-service-sha256: $(sha256sum "$REPO/deploy/videoloop.service" | cut -d' ' -f1)
 asound-conf-sha256: $(sha256sum "$REPO/deploy/asound.conf" | cut -d' ' -f1)
+journald-conf-sha256: $(sha256sum "$REPO/deploy/journald-videoloop.conf" | cut -d' ' -f1)
+boot-status-sha256: $(sha256sum "$REPO/deploy/boot-status.sh" | cut -d' ' -f1)
+boot-status-service-sha256: $(sha256sum "$REPO/deploy/videoloop-boot-status.service" | cut -d' ' -f1)
 EOF
 # The ${...} are dpkg-query's own format fields, not shell variables, so the single quotes are deliberate.
 # shellcheck disable=SC2016
@@ -404,3 +564,13 @@ echo "Done: $OUT/$NAME"
 cat "$OUT/$NAME.sha256"
 # The key lines of the manifest (everything up to the package list), for the build log.
 sed '/^\[packages\]$/q' "$OUT/$NAME.manifest.txt"
+
+# --latest: the values that pin this exact base image, for deploy/base-image.env.
+if [ "$BASE_MODE" = latest ]; then
+  echo
+  echo "To pin this base image, replace the BASE_IMAGE_* lines in deploy/base-image.env with:"
+  echo "BASE_IMAGE_URL=$BASE_URL"
+  echo "BASE_IMAGE_SHA256=$BASE_SHA256"
+  echo "BASE_IMAGE_RELEASE_DATE=$RELEASE_DATE"
+  echo "BASE_IMAGE_EXTRACT_SHA256=$EXTRACT_SHA256"
+fi
