@@ -26,6 +26,8 @@ From the repository folder:
 dotnet run --project src/VideoLoop.Prep -c Release -- --input pexels-loop.mp4 --out video.mkv
 ```
 
+A long clip? `--length 10m` makes a 10-minute loop from the start of it; add `--start 5m` to begin elsewhere.
+
 What it does, and what it prints first:
 
 1. **Reads the clip**: length, frame rate, size, codec, video bitrate, and whether it has sound.
@@ -39,7 +41,7 @@ What it does, and what it prints first:
 
 While it encodes, it shows a progress line with the percentage, the encoded time, the speed and an estimate of the time left (`Encoding: 42.3%  16:22 / 38:42  speed 2.1x  ETA 9m 05s`).
 
-Other options: `--codec hevc` (smaller file, slower encode), `--crf 16` (better quality, bigger file; the default is 18 for H.264 and 22 for HEVC), `--maxrate 8M` (peak bitrate; the default is the clip's own bitrate, at most 10M), `--preset veryfast` (quicker, bigger file), `--size 1280x720`, `--fps 30`. Run it with `--help` for the full list.
+Other options: `--codec hevc` (smaller file, slower encode), `--crf 16` (better quality, bigger file; the default is 18 for H.264 and 22 for HEVC), `--maxrate 8M` (peak bitrate; the default is the clip's own bitrate, at most 10M), `--preset veryfast` (quicker, bigger file), `--size 1280x720`, `--fps 30`, `--length 10m` (length of the finished loop; also `600`, `1m30s` or `10:00`; the tool reads that plus the `--fade` seconds of the clip, and uses the whole clip with a warning if it is shorter), `--start 5m` (where in the clip to begin; same forms, default the beginning). Run it with `--help` for the full list.
 
 Preview `video.mkv` on your PC with any video player set to repeat, and listen to the loop point.
 
