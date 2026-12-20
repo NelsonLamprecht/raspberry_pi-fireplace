@@ -1,0 +1,53 @@
+# Checks every pull request and every push to main: the solution builds with no warnings, the tests pass, and
+# the Pi's shell scripts pass shellcheck. The image workflow (image.yml) runs the same tests before it builds.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# Nothing here writes to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push to the same pull request makes the older run pointless.
+  cancel-in-progress: true
+
+jobs:
+  dotnet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The SDK version comes from global.json, the same file a local build uses.
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      # -warnaserror: the style rules in .editorconfig (braces, Allman) are build warnings, so they fail here.
+      - name: Build
+        run: dotnet build VideoLoop.slnx -c Release -warnaserror
+
+      - name: Test
+        run: dotnet test VideoLoop.slnx -c Release --no-build
+
+  shellcheck:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # shellcheck is preinstalled on GitHub's Ubuntu runners.
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck deploy/*.sh

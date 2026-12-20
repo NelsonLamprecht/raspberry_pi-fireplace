@@ -10,6 +10,8 @@
     <File Path="Directory.Build.props" />
     <File Path=".gitattributes" />
     <File Path=".github/workflows/image.yml" />
+    <File Path=".github/workflows/ci.yml" />
+    <File Path="global.json" />
   </Folder>
   <Folder Name="/deploy/">
     <File Path="deploy/asound.conf" />
