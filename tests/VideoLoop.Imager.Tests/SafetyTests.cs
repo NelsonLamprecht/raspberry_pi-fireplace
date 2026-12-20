@@ -244,6 +244,9 @@ public class DiskRecheckTests
     }
 }
 
+// Shares a collection with ImagerSettingsTests: these write warnings through the static Report.Warning, which
+// those tests capture, so the two must never run at the same time.
+[Collection(nameof(Report))]
 public class OsImageSourceTests : IDisposable
 {
     private readonly string folder = Directory.CreateTempSubdirectory("osimage-").FullName;
