@@ -11,8 +11,15 @@ builder.Services.AddSystemd();
 
 // Settings come from appsettings.json (next to the program), then environment variables, then the command
 // line, so any of them can be changed without rebuilding. See PlayerOptions for the list.
-builder.Services.Configure<PlayerOptions>(builder.Configuration.GetSection(PlayerOptions.SectionName));
+// ValidateOnStart: impossible values (see PlayerOptionsValidator) stop the host at start with a clear message,
+// instead of turning up later as a busy loop or a player that is restarted every few milliseconds.
+builder.Services.AddOptions<PlayerOptions>()
+    .Bind(builder.Configuration.GetSection(PlayerOptions.SectionName))
+    .ValidateOnStart();
+builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<PlayerOptions>, PlayerOptionsValidator>();
 
+// One record per start in the log: host version, image commit, settings, and the video's size and SHA-256.
+builder.Services.AddHostedService<StartupReport>();
 builder.Services.AddHostedService<MpvSupervisor>();
 
 await builder.Build().RunAsync();
