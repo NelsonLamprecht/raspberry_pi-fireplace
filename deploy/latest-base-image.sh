@@ -7,7 +7,9 @@
 #   deploy/latest-base-image.sh            print the new base-image.env
 #   deploy/latest-base-image.sh --write    overwrite deploy/base-image.env with it
 #
-# Needs bash, curl and jq. BASE_IMAGE_OS_LIST=<url or local file> reads another OS list (used by the tests).
+# Needs bash, curl and jq. When the OS list has no checksum for the image, the SHA-256 is read from the .sha256
+# file Raspberry Pi publishes next to it. BASE_IMAGE_OS_LIST=<url or local file> reads another OS list and
+# BASE_IMAGE_SHA256_URL=<url or local file> another .sha256 file (both used by the tests).
 set -euo pipefail
 
 DEPLOY="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,7 +24,7 @@ WRITE=no
 while [ $# -gt 0 ]; do
   case "$1" in
     --write) WRITE=yes; shift ;;
-    --help|-h) sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
 done
@@ -39,8 +41,10 @@ else
   OS_JSON="$(cat "$OS_LIST")"
 fi
 
-# The OS list nests entries in sub-lists; walk every object and take the first Lite arm64 download.
-ENTRY="$(jq -c '[.. | objects | select((.url? // "") | tostring | contains("/raspios_lite_arm64/"))][0]' <<<"$OS_JSON")" \
+# The OS list nests entries in sub-lists; walk every object for the Lite arm64 downloads and take the first
+# one with a valid checksum, or else the first one (its checksum then comes from the .sha256 file below).
+ENTRY="$(jq -c '[.. | objects | select((.url? // "") | tostring | contains("/raspios_lite_arm64/"))]
+  | (map(select((.image_download_sha256? // "") | tostring | test("^[0-9a-fA-F]{64}$"))) + .)[0]' <<<"$OS_JSON")" \
   || die "the OS list is not valid JSON"
 if [ -z "$ENTRY" ] || [ "$ENTRY" = null ]; then
   die "no raspios_lite_arm64 entry in the OS list"
@@ -54,7 +58,25 @@ EXTRACT_SHA256="$(jq -r '.extract_sha256 // empty' <<<"$ENTRY" | tr 'A-F' 'a-f')
 # The same rules build-image.sh applies to a pinned image, checked here so a bad entry never gets pinned.
 [[ "$URL" =~ ^https://downloads\.raspberrypi\.com/[A-Za-z0-9._/-]+/[A-Za-z0-9._-]+\.img\.xz$ ]] \
   || die "unexpected image URL in the OS list: $URL"
-[[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || die "the OS list has no valid image_download_sha256 for $URL"
+if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+  # Raspberry Pi publishes "<sha256>  <file name>" at <image URL>.sha256; fall back to it.
+  SHA_SOURCE="${BASE_IMAGE_SHA256_URL:-$URL.sha256}"
+  SHA_LINE=""
+  if [[ "$SHA_SOURCE" == *://* ]]; then
+    [[ "$SHA_SOURCE" == https://* ]] || die "the .sha256 URL must be https: $SHA_SOURCE"
+    SHA_LINE="$(curl -fsSL --retry 3 "$SHA_SOURCE" | head -n 1)" || SHA_LINE=""
+  elif [ -f "$SHA_SOURCE" ]; then
+    SHA_LINE="$(head -n 1 "$SHA_SOURCE")"
+  fi
+  read -r SHA256 SHA_FILE _ <<<"$SHA_LINE" || true
+  SHA256="$(tr 'A-F' 'a-f' <<<"${SHA256:-}")"
+  SHA_FILE="${SHA_FILE:-}"
+  SHA_FILE="${SHA_FILE#\*}" # sha256sum marks binary mode with a leading "*"
+  if [[ ! "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { [ -n "$SHA_FILE" ] && [ "$SHA_FILE" != "${URL##*/}" ]; }; then
+    die "no valid SHA-256 for $URL: the OS list has no valid image_download_sha256 (entry keys: $(jq -r 'keys | join(",")' <<<"$ENTRY")) and $SHA_SOURCE gave no valid checksum for ${URL##*/}"
+  fi
+  echo "The OS list has no checksum for this image; read it from $SHA_SOURCE" >&2
+fi
 [[ "$RELEASE_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "the OS list has no valid release_date for $URL"
 if [ -n "$EXTRACT_SHA256" ] && [[ ! "$EXTRACT_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
   die "the OS list has an invalid extract_sha256 for $URL"
