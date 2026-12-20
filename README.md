@@ -52,7 +52,7 @@ Then choose `loop.mkv` as the **Video file** in the imager. More examples: [docs
 | `.github/workflows/image.yml` | Tests, then builds the SD card image and attaches it with its `.sha256` and `.manifest.txt` to a release when an `image-vX.Y.Z` tag on a `main` commit is pushed |
 | `Directory.Build.props` | Shared build settings: style rules as warnings, and the version (`0.1.0`) stamped with the git commit (`0.1.0+<commit>`, `-dirty` for uncommitted changes), which the host logs and the imager records on every card |
 | `global.json` | Pins the .NET SDK to the 11.0 band (any newer 11.0 feature release is used) |
-| `out/` | Not in git: local output, such as `out/cards/`, the imager's record of every card written |
+| `out/` | Not in git: local output, such as `out/cards/`, the imager's record of every card written, and `out/cache/`, its downloaded images |
 | `docs/VIDEO.md` | The setup guide |
 | `docs/IMAGER.md` | The imager guide |
 

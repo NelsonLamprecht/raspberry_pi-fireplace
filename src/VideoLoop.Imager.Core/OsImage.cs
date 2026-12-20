@@ -68,7 +68,7 @@ public static class OsImage
 
         if (IsHttpUrl(configured))
         {
-            return await FromUrlAsync(http, configured, settings.CacheFolder, cancel);
+            return await FromUrlAsync(http, configured, CacheFolderOf(settings), cancel);
         }
 
         if (configured.Length > 0)
@@ -123,6 +123,16 @@ public static class OsImage
     /// Any http(s) address. Downloaded into the cache under the name at the end of the URL, then checked against
     /// "&lt;url&gt;.sha256" when the server has one.
     /// </summary>
+    /// <summary>
+    /// The full path of the download cache: <see cref="ImagerSettings.CacheFolder"/> as given when it is absolute,
+    /// otherwise taken from the repository root (out/cache by default), so the cache never lands in the user
+    /// profile or wherever the program happened to be started from.
+    /// </summary>
+    private static string CacheFolderOf(ImagerSettings settings)
+    {
+        return Path.GetFullPath(settings.CacheFolder, ImagerJob.FindRepositoryRoot());
+    }
+
     private static async Task<OsImageInfo> FromUrlAsync(HttpClient http, string url, string cacheFolder, CancellationToken cancel)
     {
         var fileName = Path.GetFileName(new Uri(url).LocalPath);
@@ -206,8 +216,9 @@ public static class OsImage
 
         var expected = ReleaseImage.ParseSha256File(await http.GetStringAsync(choice.Checksum.DownloadUrl, cancel), fileName);
 
-        Directory.CreateDirectory(settings.CacheFolder);
-        var path = Path.Combine(settings.CacheFolder, fileName);
+        var cacheFolder = CacheFolderOf(settings);
+        Directory.CreateDirectory(cacheFolder);
+        var path = Path.Combine(cacheFolder, fileName);
         if (File.Exists(path) && new FileInfo(path).Length == choice.Image.Size && await Sha256OfFileAsync(path, cancel) == expected)
         {
             Report.Message($"Using the cached {fileName}.");

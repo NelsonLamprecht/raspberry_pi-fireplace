@@ -1,7 +1,7 @@
 {
   "//": "Copy this file to imager.json (next to the program or in the folder you run it from) and edit it. Never put passwords here: the imager asks for them each run.",
   "ImagePath": "",
-  "ImageRepository": "NelsonLamprecht/raspberry_pi-fireplace",
+  "ImageRepository": "NelsonLamprecht/videoloop-raspberrypi",
   "// ImageTag": "Empty = the newest release. Set a release tag (for example image-v1.0.0) so every card in a batch gets exactly that image.",
   "ImageTag": "",
   "VerifyAfterWrite": true,

@@ -39,7 +39,7 @@ Anything else on the command line is an error, and a key in `imager.json` that i
 
 ## What it does
 
-1. **Gets the image.** It asks GitHub for the newest published release in `ImageRepository` that has a `videoloop-*.img.xz` and its `.sha256` (drafts and prereleases are skipped), or for the release named by `ImageTag`, downloads the image and checks it against the `.sha256`. The download is cached, so the next card does not download again. It also reads the image's `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)), which gives the image's uncompressed size and SHA-256. With `--os-image` (or `ImagePath`) it writes that local file or URL instead; it is checked against `<image>.sha256` and read with `<image>.manifest.txt` when they sit next to it, and otherwise written with a warning.
+1. **Gets the image.** It asks GitHub for the newest published release in `ImageRepository` that has a `videoloop-*.img.xz` and its `.sha256` (drafts and prereleases are skipped), or for the release named by `ImageTag`, downloads the image and checks it against the `.sha256`. The download is cached in `out/cache` in the repository (`CacheFolder`; never in your user profile), so the next card does not download again. It also reads the image's `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)), which gives the image's uncompressed size and SHA-256. With `--os-image` (or `ImagePath`) it writes that local file or URL instead; it is checked against `<image>.sha256` and read with `<image>.manifest.txt` when they sit next to it, and otherwise written with a warning.
 2. **Writes the card** and reads it back to check every byte (this can be switched off to save time). On the way, the boot partition is made bigger when the video would not fit on the stock one (about 512 MB). With the manifest, a card that is too small is refused before anything is written, and the decompressed image is checked against the published uncompressed SHA-256 (images released before manifests existed skip both checks, with a warning).
 3. **Sets up the first boot** on the card's boot partition. Only this card's own files are added; the player, mpv and the first-boot script are already in the image.
    - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes). `user-data` runs the image's own `/opt/videoloop/firstboot.sh`, never a script from your PC.
@@ -157,8 +157,9 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | --- | --- | --- |
 | `VideoPath` | `video.mkv` | The video to loop |
 | `ImagePath` | empty | A local `.img`/`.img.xz` or an http(s) URL to write instead of the newest release image (`--os-image` sets it) |
-| `ImageRepository` | `NelsonLamprecht/raspberry_pi-fireplace` | The GitHub repository (`owner/name`) whose releases hold the image |
+| `ImageRepository` | `NelsonLamprecht/videoloop-raspberrypi` | The GitHub repository (`owner/name`) whose releases hold the image |
 | `ImageTag` | empty | Pin one release by its tag (for example `image-v1.2.0`) so a batch of cards is identical; empty = the newest release (`--image-tag` sets it; see [Pinning a release](#pinning-a-release)) |
+| `CacheFolder` | `out/cache` | Where downloaded images are kept. A relative path is taken from the repository root (the folder holding `VideoLoop.slnx`), so the cache sits next to `out/cards` and is ignored by git; delete it to free the space |
 | `VerifyAfterWrite` | true | Read the card back after writing |
 | `HostnamePattern` | `videoloop-{rand}` | `{rand}` = 4 random letters/digits, `{n}` = card counter |
 | `UserName` | `pi` | The log-in account |

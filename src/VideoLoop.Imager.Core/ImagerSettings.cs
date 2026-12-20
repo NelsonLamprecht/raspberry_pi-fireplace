@@ -32,9 +32,14 @@ public sealed class ImagerSettings
     /// </summary>
     public string ImageTag { get; set; } = "";
 
-    /// <summary>Where downloaded images are kept, so a second card does not download again.</summary>
-    public string CacheFolder { get; set; } =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoLoopImager");
+    /// <summary>
+    /// Where downloaded images are kept, so a second card does not download again. A relative path is taken from
+    /// the repository root (the folder holding VideoLoop.slnx, found the same way as for <see cref="VideoPath"/>
+    /// and the out/cards records; the current folder outside the repository). The default keeps the cache in
+    /// out/cache next to out/cards, which git ignores, and never in the user profile, so everything the imager
+    /// writes on this PC stays in one place that is easy to find, inspect and delete.
+    /// </summary>
+    public string CacheFolder { get; set; } = Path.Combine("out", "cache");
 
     /// <summary>Read the whole card back after writing and compare its SHA-256 with the image's.</summary>
     public bool VerifyAfterWrite { get; set; } = true;

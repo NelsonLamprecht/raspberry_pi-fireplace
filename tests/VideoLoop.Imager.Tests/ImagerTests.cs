@@ -290,7 +290,7 @@ public class ReleaseImageTests
     public void ReleasesUrlPointsAtTheGitHubApi()
     {
         Assert.Equal(
-            "https://api.github.com/repos/NelsonLamprecht/raspberry_pi-fireplace/releases?per_page=30",
+            "https://api.github.com/repos/NelsonLamprecht/videoloop-raspberrypi/releases?per_page=30",
             ReleaseImage.ReleasesUrl(ReleaseImage.DefaultRepository));
     }
 
