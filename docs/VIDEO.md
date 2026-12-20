@@ -6,7 +6,7 @@ Two steps: **prepare** the clip on your PC (section 2), then **install** it on t
 
 ## 0. The clip
 
-Use any video you have the rights to: one you filmed yourself, or one with a free licence, such as from [Pexels](https://www.pexels.com/videos/) (free to use under the [Pexels license](https://www.pexels.com/license/); please read it yourself before relying on it). The repository includes one default clip, `video.mkv`, stored with [Git LFS](https://git-lfs.com/). After cloning, run `git lfs install` and `git lfs pull` to download it; without Git LFS, `video.mkv` is only a small text pointer file, not a playable video. Any other `*.mp4`, `*.mov` or `*.mkv` file is git-ignored so nobody commits one by accident; to add another clip on purpose you would have to force-add it (`git add -f`).
+Use any video clip. The repository includes one default clip, `video.mkv`, stored with [Git LFS](https://git-lfs.com/). After cloning, run `git lfs install` and `git lfs pull` to download it; without Git LFS, `video.mkv` is only a small text pointer file, not a playable video. Any other `*.mp4`, `*.mov` or `*.mkv` file is git-ignored so nobody commits one by accident; to add another clip on purpose you would have to force-add it (`git add -f`).
 
 1. Get the clip in any format ffmpeg reads. 1920x1080 is enough, because the Pi plays 1080p; a 4K source only makes the preparation slower.
 2. Save it next to the repository, for example as `clip.mp4`.
@@ -74,7 +74,7 @@ Both together, with HEVC:
 dotnet run --project .\src\VideoLoop.Prep -c Release -- --input .\video.mkv --out .\out\loop.mkv --codec hevc --fps 30 --crf 24
 ```
 
-**Then write the card.** Open the imager (see [IMAGER.md](IMAGER.md)) and choose `out\loop.mkv` as the **Video file** (on the command line: `--video .\out\loop.mkv`).
+**Then write the card.** Pass the clip to the imager with `--video .\out\loop.mkv` (or set `VideoPath` in `imager.json`); see [IMAGER.md](IMAGER.md).
 
 ## 3. One-time setup of the Pi
 
