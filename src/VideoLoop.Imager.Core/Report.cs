@@ -1,8 +1,8 @@
 namespace VideoLoop.Imager;
 
 /// <summary>
-/// Where the core library sends its messages and progress. The command-line tool leaves the console
-/// defaults; the GUI replaces them with functions that update its window.
+/// Where the core library sends its messages and progress. The command-line tool uses the console defaults
+/// below; anything else that hosts the library (the tests, for example) can replace them.
 /// </summary>
 public static class Report
 {

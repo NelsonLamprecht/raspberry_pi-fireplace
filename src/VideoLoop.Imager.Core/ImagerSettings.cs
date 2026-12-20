@@ -23,6 +23,15 @@ public sealed class ImagerSettings
     /// </summary>
     public string ImageRepository { get; set; } = ReleaseImage.DefaultRepository;
 
+    /// <summary>
+    /// Pin one release of <see cref="ImageRepository"/> by its git tag (for example "image-v1.2.0"), so every card
+    /// in a batch gets exactly the same image even if a newer release is published meanwhile. Empty = the newest
+    /// published release. A pinned tag may be a prerelease (useful for testing an rc); it is an error if no
+    /// release has that tag or the release has no image with a .sha256. Cannot be combined with
+    /// <see cref="ImagePath"/>. The --image-tag option sets it.
+    /// </summary>
+    public string ImageTag { get; set; } = "";
+
     /// <summary>Where downloaded images are kept, so a second card does not download again.</summary>
     public string CacheFolder { get; set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoLoopImager");
@@ -133,10 +142,50 @@ public sealed class ImagerSettings
         WriteIndented = true,
     };
 
-    /// <summary>Reads settings from a JSON file; unknown keys (such as "//" comments) are ignored.</summary>
+    /// <summary>
+    /// Reads settings from a JSON file. A key that is not a setting is skipped with a warning: it is usually a
+    /// typo ("Volumne"), wrong capitalisation ("volume"; names are case-sensitive) or a setting from an older
+    /// version, and silently ignoring it would write cards with a default the user did not choose. Keys
+    /// starting with "//" are comments and are skipped without a warning.
+    /// </summary>
     public static ImagerSettings Load(string path)
     {
-        return JsonSerializer.Deserialize<ImagerSettings>(File.ReadAllText(path), JsonOptions) ?? new ImagerSettings();
+        var json = File.ReadAllText(path);
+        foreach (var key in UnknownKeys(json))
+        {
+            Report.Warning($"{Path.GetFileName(path)}: '{key}' is not a setting and is ignored (names are case-sensitive; see imager.example.json).");
+        }
+
+        return JsonSerializer.Deserialize<ImagerSettings>(json, JsonOptions) ?? new ImagerSettings();
+    }
+
+    /// <summary>
+    /// The top-level keys in <paramref name="json"/> that do not name a setting, in file order. Comment keys
+    /// (starting with "//") are left out. Compared case-sensitively, exactly as the JSON reader matches them.
+    /// </summary>
+    public static IReadOnlyList<string> UnknownKeys(string json)
+    {
+        var known = typeof(ImagerSettings)
+            .GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance)
+            .Where(p => p.CanWrite)
+            .Select(p => p.Name)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var documentOptions = new JsonDocumentOptions
+        {
+            CommentHandling = JsonCommentHandling.Skip,
+            AllowTrailingCommas = true,
+        };
+        using var document = JsonDocument.Parse(json, documentOptions);
+        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException("The settings file must hold one JSON object ({ ... }).");
+        }
+
+        return document.RootElement.EnumerateObject()
+            .Select(p => p.Name)
+            .Where(name => !name.StartsWith("//", StringComparison.Ordinal) && !known.Contains(name))
+            .ToList();
     }
 
     /// <summary>Writes the settings. They hold no secrets, so this is safe to keep on the PC.</summary>
