@@ -7,7 +7,8 @@ namespace VideoLoop.Prep;
 /// <summary>
 /// Prepares a video for the Raspberry Pi:
 ///
-///   1. ffprobe reads the clip: length, frame rate, size, codec, video bitrate, and whether it has sound.
+///   1. ffprobe reads the clip: length, frame rate, size, codec, video bitrate, and whether it has sound. With
+///      --start and --length only part of the clip is used (see ClipSpan), and ffmpeg reads only that part.
 ///   2. ffmpeg makes it loop without a visible jump. The clip is "cross-dissolved" onto itself: its last F frames
 ///      are blended into its first F frames, and the result is the clip without those first F frames.
 ///      When the player jumps from the last frame back to the first, the picture continues smoothly.
@@ -57,11 +58,27 @@ internal static class Program
         // asked for a rate with --fps (see FrameRate for the reasoning). Every frame count below (the loop length,
         // the cross-fade, the keyframe interval and so the progress total) is derived from this one rate.
         (double fps, string fpsExpr) = FrameRate.Choose(probe.Fps, probe.FpsText, o.Width, o.Height, o.Fps);
-        int n = (int)Math.Floor(probe.Duration * fps) - 2;   // frames we can rely on (-2: avoid a short last frame)
         int f = (int)Math.Round(o.FadeSeconds * fps);        // frames in the cross-dissolve
+
+        // The part of the source to use (--start, --length; see ClipSpan for the maths). n is the number of frames
+        // the loop is made from: the whole rest of the clip after --start (less 2 spare frames, to avoid a short
+        // last frame), or with --length exactly the loop length plus the f frames the cross-fade uses up.
+        ClipSpan span;
+        try
+        {
+            span = ClipSpan.Choose(probe.Duration, o.StartSeconds, o.LengthSeconds, fps, f);
+        }
+        catch (ArgumentException e)
+        {
+            Console.Error.WriteLine(e.Message);
+            return 1;
+        }
+
+        int n = span.Frames;
+        double spanSeconds = n / (double)fps;                 // seconds of source the loop is made from
         if (f < 1 || n < f * 3)
         {
-            Console.Error.WriteLine($"The clip is too short ({probe.Duration:F1} s) for a {o.FadeSeconds:F1} s cross-fade. Use a longer clip or a smaller --fade.");
+            Console.Error.WriteLine($"The clip is too short ({spanSeconds:F1} s used) for a {o.FadeSeconds:F1} s cross-fade. Use a longer clip, an earlier --start or a smaller --fade.");
             return 1;
         }
 
@@ -81,6 +98,17 @@ internal static class Program
         string outCodec = o.Codec == "hevc" ? "HEVC" : "H.264";
 
         Console.WriteLine($"Clip: {probe.Width}x{probe.Height}, {probe.Fps:F2} fps, {probe.Duration:F1} s, {probe.VideoCodec}{sourceRate}, sound: {(probe.HasAudio ? "yes" : "no")}");
+        bool withHours = ClipSpan.HasHours(span.Start, probe.Duration);
+        Console.WriteLine($"Using: {TimeText.Format(span.Start, withHours)} to {TimeText.Format(span.Start + spanSeconds, withHours)} of {TimeText.Format(probe.Duration, withHours)}");
+        if (span.Shortened)
+        {
+            // --length asked for more than there is: the loop needs the length plus the cross-fade, and the clip
+            // (after --start) has less. The whole rest is used instead, so the loop is shorter than asked.
+            Console.Error.WriteLine(
+                $"Warning: a {o.LengthSeconds:F1} s loop needs {o.LengthSeconds + o.FadeSeconds:F1} s of clip (the loop plus the {o.FadeSeconds:F1} s cross-fade), " +
+                $"but only {probe.Duration - span.Start:F1} s are left after --start. Using all of it: the loop will be {outSeconds:F1} s.");
+        }
+
         Console.WriteLine($"Making: {o.Width}x{o.Height}, {fps:F2} fps, {outSeconds:F1} s loop, {outCodec} CRF {o.EffectiveCrf}, sound: {audioMode}");
         string peakHint = peakReason == "from --maxrate" ? "" : "; --maxrate to change";
         Console.WriteLine($"Peak bitrate: {Bitrate.ToDisplay(peak)} ({peakReason}{peakHint})");
@@ -98,7 +126,22 @@ internal static class Program
             $"[head][mix]concat=n=2:v=1:a=0,format=yuv420p[v]";
 
         var filters = new List<string> { video };
-        var inputs = new List<string> { "-i", o.Input };
+        // --start and --length become INPUT options (placed before -i), so ffmpeg seeks straight to the start (a fast
+        // seek to the keyframe before it, then it decodes and drops the few frames up to the exact time) and stops
+        // reading after the span, instead of decoding a long clip from the beginning. The timestamps of what is read
+        // then start at 0, so the trim and atrim filters below count from --start without any change.
+        var inputs = new List<string>();
+        if (span.Start > 0)
+        {
+            inputs.AddRange(new[] { "-ss", Num(span.Start) });
+        }
+
+        if (span.ReadSeconds is double readSeconds)
+        {
+            inputs.AddRange(new[] { "-t", Num(readSeconds) });
+        }
+
+        inputs.AddRange(new[] { "-i", o.Input });
         string audioMap = "";
 
         if (audioMode == "keep")
@@ -402,6 +445,15 @@ internal sealed class Opt
     public double FadeSeconds = 2;
     public double? Fps;
 
+    /// <summary>
+    /// The user's <c>--length</c>: seconds the finished loop should last, or null to use the whole clip (after
+    /// <see cref="StartSeconds"/>). The tool reads this plus <see cref="FadeSeconds"/> of the clip (see ClipSpan).
+    /// </summary>
+    public double? LengthSeconds;
+
+    /// <summary>The user's <c>--start</c>: seconds to skip at the start of the clip (default 0).</summary>
+    public double StartSeconds;
+
     /// <summary>The user's <c>--crf</c>, or null to use the codec's default (see <see cref="EffectiveCrf"/>).</summary>
     public int? Crf;
 
@@ -435,6 +487,9 @@ internal sealed class Opt
           --input FILE|URL     the clip to prepare (required). A file you downloaded, or a direct video URL
           --out FILE.mkv       result (default video.mkv)
           --fade N             seconds of cross-dissolve at the loop point (default 2)
+          --length TIME        length of the finished loop, such as 600, 90.5, 10m, 1m30s, 1h, 10:00 or 1:00:00.
+                               Reads TIME plus the --fade seconds of the clip. Default: the whole clip
+          --start TIME         where in the clip to begin, in the same forms (default 0, the beginning)
           --audio MODE         keep (default): keep the clip's own sound, looped with the same cross-fade
                                (a clip without sound gives a silent loop)   none: drop the sound
           --size WxH           output size (default 1920x1080; the picture is scaled and cropped to fill it)
@@ -473,6 +528,17 @@ internal sealed class Opt
                     break;
                 case "--fade":
                     o.FadeSeconds = double.Parse(Next(), inv);
+                    break;
+                case "--length":
+                    o.LengthSeconds = ParseTime(s, Next());
+                    if (o.LengthSeconds <= 0)
+                    {
+                        throw new ArgumentException("--length must be more than 0, such as 10m or 600.");
+                    }
+
+                    break;
+                case "--start":
+                    o.StartSeconds = ParseTime(s, Next());
                     break;
                 case "--audio":
                     o.Audio = Next().ToLowerInvariant();
@@ -547,5 +613,18 @@ internal sealed class Opt
         }
 
         return o;
+    }
+
+    /// <summary>Reads a time for <paramref name="option"/>, putting the option name in front of any error.</summary>
+    private static double ParseTime(string option, string text)
+    {
+        try
+        {
+            return TimeText.Parse(text);
+        }
+        catch (ArgumentException e)
+        {
+            throw new ArgumentException($"{option}: {e.Message}");
+        }
     }
 }
