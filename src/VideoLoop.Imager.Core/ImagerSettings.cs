@@ -143,8 +143,11 @@ public sealed class ImagerSettings
     /// </summary>
     public bool FanControl { get; set; } = true;
 
-    /// <summary>The BCM GPIO pin that switches the fan. 14 is the pin the official Raspberry Pi 4 case fan uses.</summary>
-    public int FanGpioPin { get; set; } = 14;
+    /// <summary>
+    /// The BCM GPIO pin that switches the fan. 12 = the NComputing RX420 case fan board; the official Raspberry Pi 4
+    /// case fan uses 14.
+    /// </summary>
+    public int FanGpioPin { get; set; } = 12;
 
     /// <summary>The fan switches on at this temperature in °C and off again 10 °C lower (the overlay's default hysteresis).</summary>
     public int FanOnTemperatureC { get; set; } = 60;
@@ -189,7 +192,8 @@ public sealed class ImagerSettings
         {
             throw new InvalidOperationException(
                 $"FanGpioPin is {FanGpioPin}, but it must be a BCM GPIO pin from {MinFanGpioPin} to {MaxFanGpioPin}. " +
-                "The official Raspberry Pi 4 case fan uses 14. Set FanControl to false (or pass --no-fan) for no fan control.");
+                "The NComputing RX420 case uses 12, the official Raspberry Pi 4 case fan 14. " +
+                "Set FanControl to false (or pass --no-fan) for no fan control.");
         }
 
         if (FanControl && (FanOnTemperatureC < MinFanOnTemperatureC || FanOnTemperatureC > MaxFanOnTemperatureC))

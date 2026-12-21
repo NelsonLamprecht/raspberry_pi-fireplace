@@ -17,8 +17,8 @@ public sealed class ImagerArguments
           --image-tag <tag>      write the image from this exact GitHub release, for example image-v1.2.0
                                  (overrides ImageTag in the settings; default: the newest release)
           --fan / --no-fan       switch automatic fan control on or off (overrides FanControl; default: on)
-          --fan-pin <gpio>       BCM GPIO pin of the fan, 2 to 27 (overrides FanGpioPin; default: 14, the
-                                 official Pi 4 case fan)
+          --fan-pin <gpio>       BCM GPIO pin of the fan, 2 to 27 (overrides FanGpioPin; default: 12, the
+                                 NComputing RX420 case; the official Pi 4 case fan uses 14)
           --fan-temp <celsius>   temperature the fan switches on at, 40 to 85 (overrides FanOnTemperatureC;
                                  default: 60)
           --config <file>        use this settings file (default: imager.json; it must exist when given)

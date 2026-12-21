@@ -39,9 +39,9 @@ public class FanControlTests : IDisposable
 
         var config = Prepare(new ImagerSettings());
 
-        // 14 = the official Pi 4 case fan's pin; 60000 = 60 °C in millidegrees.
+        // 12 = the NComputing RX420 case fan board's pin; 60000 = 60 °C in millidegrees.
         Assert.EndsWith(
-            "\n\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=14,temp=60000\n# videoloop: end fan control\n",
+            "\n\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=60000\n# videoloop: end fan control\n",
             config);
         Assert.StartsWith("[all]\ndtparam=audio=on\n", config);
         Assert.DoesNotContain("\r", config);
@@ -92,7 +92,7 @@ public class FanControlTests : IDisposable
 
         Assert.Equal(1, Count(config, BootPartition.FanBlockStart));
         Assert.Equal(1, Count(config, "gpio-fan"));
-        Assert.EndsWith("dtoverlay=gpio-fan,gpiopin=14,temp=65000\n# videoloop: end fan control\n", config);
+        Assert.EndsWith("dtoverlay=gpio-fan,gpiopin=12,temp=65000\n# videoloop: end fan control\n", config);
     }
 
     [Theory]
@@ -106,7 +106,7 @@ public class FanControlTests : IDisposable
         var config = Prepare(new ImagerSettings());
 
         Assert.Equal(1, Count(config, "gpio-fan"));
-        Assert.Contains("\ndtoverlay=gpio-fan,gpiopin=14,temp=60000\n", config);
+        Assert.Contains("\ndtoverlay=gpio-fan,gpiopin=12,temp=60000\n", config);
         Assert.Contains("dtparam=audio=on\narm_boost=1\n", config);
     }
 
@@ -133,10 +133,10 @@ public class FanControlTests : IDisposable
     [Theory]
     [InlineData(1, 60)]
     [InlineData(28, 60)]
-    [InlineData(-14, 60)]
-    [InlineData(14, 39)]
-    [InlineData(14, 86)]
-    [InlineData(14, 60000)]
+    [InlineData(-12, 60)]
+    [InlineData(12, 39)]
+    [InlineData(12, 86)]
+    [InlineData(12, 60000)]
     public void AFanPinOrTemperatureOutOfRangeIsRefused(int pin, int temperature)
     {
         var settings = new ImagerSettings { FanGpioPin = pin, FanOnTemperatureC = temperature };
@@ -147,6 +147,7 @@ public class FanControlTests : IDisposable
 
     [Theory]
     [InlineData(2, 40)]
+    [InlineData(12, 60)]
     [InlineData(14, 60)]
     [InlineData(27, 85)]
     public void FanPinsAndTemperaturesInRangeAreAllowed(int pin, int temperature)
