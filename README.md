@@ -64,7 +64,7 @@ Then pass it to the imager with `--video .\out\loop.mkv` (or set `VideoPath` in 
 | `tests/VideoLoop.Prep.Tests` | Tests for the clip preparation tool that need no ffmpeg |
 | `deploy/` | The systemd service, HDMI sound setting, installer and publish scripts for the Pi, the first-boot script and boot-2 overlay check (baked into the image), the journal setting, `build-image.sh`, which builds the SD card image and its manifest, `base-image.env`, which can pin the Raspberry Pi OS image it starts from (empty by default: the build uses the latest one), and `latest-base-image.sh`, which looks up that latest image |
 | `.github/workflows/ci.yml` | Builds (warnings are errors), tests and shellchecks every pull request and every push to `main` |
-| `.github/workflows/image.yml` | Tests, then builds the SD card image and attaches it with its `.sha256` and `.manifest.txt` to a release (with a signed build attestation) when an `image-vX.Y.Z` tag on a `main` commit is pushed |
+| `.github/workflows/image.yml` | Tests, then builds the SD card image and attaches it with its `.sha256` and `.manifest.txt` to a release (with a signed build attestation) when an `image-vX.Y.Z` tag on a `main` commit is pushed, then publishes the release (push only the tag; don't create the release on the Releases page) |
 | `.github/dependabot.yml` | Weekly updates for the workflows' actions, which are pinned by commit SHA |
 | `Directory.Build.props` | Shared build settings: style rules as warnings, and the version (`0.1.0`) stamped with the git commit (`0.1.0+<commit>`, `-dirty` for uncommitted changes), which the host logs and the imager records on every card |
 | `global.json` | Pins the .NET SDK to the 11.0 band (any newer 11.0 feature release is used) |

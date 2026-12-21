@@ -2,6 +2,10 @@
 # preinstalled) on a native arm64 runner, so the chroot needs no emulation.
 #   - Push a tag "image-v<version>" (for example image-v1.2.0) to publish a GitHub release with the image.
 #     A version containing "-" (for example image-v1.2.0-rc1) becomes a prerelease.
+#     The workflow builds, then creates and publishes the release. Do NOT create or publish the release on the
+#     site's Releases page: publishing there creates the tag and an immutable empty release that can never take
+#     the image (the run then fails at the start). An existing draft for the tag (for example one saved with
+#     notes before pushing the tag) is filled and published.
 #   - Run it by hand (Actions > image > Run workflow) to get the image as a short-lived build artifact.
 #
 # Trust and traceability:
@@ -66,6 +70,19 @@ jobs:
         run: |
           if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
             echo "::error::Tag $GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Merge the change into main first, then tag a commit on main."
+            exit 1
+          fi
+
+      # Fail fast, before the long build, when a release for the tag was already published on the site: with
+      # immutable releases it can no longer take files. No release yet (the tag was pushed) or a draft is fine.
+      - name: Check the release is not already published
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if draft="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null)" \
+            && [ "$draft" != true ]; then
+            echo "::error::Release $GITHUB_REF_NAME was already published, so it can't take files (immutable releases). Tag a new version and push only the tag (git tag <tag> origin/main && git push origin <tag>); don't create the release on the Releases page."
             exit 1
           fi
 
@@ -267,9 +284,15 @@ jobs:
           title="Video Loop image $VERSION"
           notes="Raspberry Pi OS Lite (64-bit) with mpv, alsa-utils and the Video Loop host preinstalled, built from commit $GITHUB_SHA by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Write it to the SD card and add your video and settings with the Video Loop imager (videoloop-imager); the first boot then installs nothing and needs no network. Check the download against the .sha256 file, and that GitHub built it here with: gh attestation verify <file> --repo $GITHUB_REPOSITORY. The .manifest.txt lists what the image was built from (commit, base image, every package and version) and its uncompressed size and SHA-256; the same list is in /opt/videoloop/image-manifest.txt on the card. The .base-image.env pins the exact Raspberry Pi OS base image it was built from: copy it over deploy/base-image.env to rebuild from the same base. The image contains GPL and LGPL software; its complete corresponding source code is attached as videoloop-$VERSION-sources.tar.part-* (join with: cat videoloop-$VERSION-sources.tar.part-* | tar -xf -; check against videoloop-$VERSION-sources.SHA256SUMS). See THIRD-PARTY-NOTICES.md and docs/SOURCE-OFFER.md in the repository."
 
-          # A release for this tag may already exist (created on the site). Upload only while it has no files: a
-          # published image is never replaced (no --clobber).
+          # A release for this tag may already exist (created on the site). It must still be a draft: a published
+          # immutable release cannot take files. Upload only while it has no files, so a published image is never
+          # replaced (no --clobber), then publish the draft.
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            draft="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)"
+            if [ "$draft" != true ]; then
+              echo "::error::Release $GITHUB_REF_NAME was already published, so it can't take files (immutable releases). Tag a new version and push only the tag (git tag <tag> origin/main && git push origin <tag>); don't create the release on the Releases page."
+              exit 1
+            fi
             count="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets | length')"
             if [ "$count" -ne 0 ]; then
               echo "::error::Release $GITHUB_REF_NAME already has $count file(s). Published images are never replaced; delete the release first, or tag a new version."
@@ -279,6 +302,7 @@ jobs:
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
               --title "$title" \
               --notes "$notes" \
+              --draft=false \
               "${prerelease[@]}"
           else
             gh release create "$GITHUB_REF_NAME" "${files[@]}" --repo "$GITHUB_REPOSITORY" \
