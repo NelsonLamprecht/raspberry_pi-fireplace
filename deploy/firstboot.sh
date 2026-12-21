@@ -214,10 +214,6 @@ touch "$HERE/events.log" "$HERE/events.log.1" || echo "WARNING: could not create
 systemctl disable --now getty@tty1.service || true
 systemctl daemon-reload
 systemctl enable videoloop.service
-# Spins the fan for 5 s at every later boot, just before the player (skips itself without a fan or with
-# videoloop/no-fan-self-test.txt). Information only, so a failure is just a warning.
-systemctl enable videoloop-fan-selftest.service \
-  || echo "WARNING: could not enable videoloop-fan-selftest.service; the fan self-test will not run at boot."
 systemctl restart videoloop.service
 
 # Report whether the player came up, so the log (and firstboot-log.txt) says so plainly. The service may

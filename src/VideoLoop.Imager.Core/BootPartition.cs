@@ -139,30 +139,21 @@ public static class BootPartition
     /// </summary>
     private static void ApplyBootOptions(string root, ImagerSettings s)
     {
-        var config = new StringBuilder();
-        if (s.QuietBoot)
-        {
-            // No rainbow square from the firmware at power-on.
-            config.AppendLine("disable_splash=1");
-        }
-
-        if (s.DisableBluetooth)
-        {
-            config.AppendLine("dtoverlay=disable-bt");
-        }
-
-        // Settings under [all] apply to every Pi model, whatever section the file ended in. The shutdown and fan
-        // blocks are taken out first and put back last, in that order, so a card prepared twice still has exactly
-        // one of each, at the end.
+        // Settings under [all] apply to every Pi model, whatever section the file ended in. The imager's blocks are
+        // taken out first and put back last, in the order boot options, shutdown, fan, so a card prepared twice
+        // still has exactly one of each, at the end.
         var path = Path.Combine(root, "config.txt");
-        var text = WithoutBlock(File.ReadAllText(path), FanBlockStart, FanBlockEnd, s.FanControl ? FanOverlay : null);
+        var text = WithoutLegacyBootOptions(File.ReadAllText(path));
+        text = WithoutBlock(text, BootOptionsBlockStart, BootOptionsBlockEnd, null);
+        text = WithoutBlock(text, FanBlockStart, FanBlockEnd, s.FanControl ? FanOverlay : null);
         text = WithoutBlock(text, ShutdownBlockStart, ShutdownBlockEnd, s.ShutdownButton ? ShutdownOverlay : null);
-        if (config.Length > 0)
+        text = text.TrimEnd('\n') + "\n";
+        var bootOptions = BootOptionsBlock(s);
+        if (bootOptions is not null)
         {
-            text = text.TrimEnd('\n') + "\n\n# Added by the Video Loop imager\n[all]\n" + config.ToString().ReplaceLineEndings("\n");
+            text += "\n" + bootOptions;
         }
 
-        text = text.TrimEnd('\n') + "\n";
         if (s.ShutdownButton)
         {
             text += "\n" + ShutdownBlock(s);
@@ -200,6 +191,18 @@ public static class BootPartition
         WriteText(cmdlinePath, line + "\n");
     }
 
+    /// <summary>First line of the imager's quiet boot / Bluetooth block in config.txt.</summary>
+    public const string BootOptionsBlockStart = "# videoloop: boot options";
+
+    /// <summary>Last line of the imager's quiet boot / Bluetooth block in config.txt.</summary>
+    public const string BootOptionsBlockEnd = "# videoloop: end boot options";
+
+    /// <summary>Header of the unmarked section earlier imager versions appended on every run.</summary>
+    private const string LegacyBootOptionsHeader = "# Added by the Video Loop imager";
+
+    /// <summary>The only lines earlier imager versions wrote under <see cref="LegacyBootOptionsHeader"/>.</summary>
+    private static readonly string[] LegacyBootOptionLines = ["disable_splash=1", "dtoverlay=disable-bt"];
+
     /// <summary>First line of the imager's fan block in config.txt.</summary>
     public const string FanBlockStart = "# videoloop: fan control";
 
@@ -225,6 +228,29 @@ public static class BootPartition
         // The overlay takes the temperature in millidegrees Celsius (60 °C = 60000).
         var milliDegrees = s.FanOnTemperatureC * 1000;
         return $"{FanBlockStart}\n[all]\ndtoverlay={FanOverlay},gpiopin={s.FanGpioPin},temp={milliDegrees}\n{FanBlockEnd}\n";
+    }
+
+    /// <summary>The quiet boot and Bluetooth block for config.txt, or null when both options are off.</summary>
+    internal static string? BootOptionsBlock(ImagerSettings s)
+    {
+        var lines = new StringBuilder();
+        if (s.QuietBoot)
+        {
+            // No rainbow square from the firmware at power-on.
+            lines.Append("disable_splash=1\n");
+        }
+
+        if (s.DisableBluetooth)
+        {
+            lines.Append("dtoverlay=disable-bt\n");
+        }
+
+        if (lines.Length == 0)
+        {
+            return null;
+        }
+
+        return $"{BootOptionsBlockStart}\n[all]\n{lines}{BootOptionsBlockEnd}\n";
     }
 
     /// <summary>
@@ -270,6 +296,45 @@ public static class BootPartition
             }
 
             kept.Add(line);
+        }
+
+        return string.Join("\n", kept);
+    }
+
+    /// <summary>
+    /// config.txt without the unmarked sections earlier imager versions appended on every run: the header line, the
+    /// "[all]" right after it and the known lines that follow. The same lines anywhere else are left alone.
+    /// </summary>
+    internal static string WithoutLegacyBootOptions(string config)
+    {
+        var lines = config.ReplaceLineEndings("\n").Split('\n');
+        var kept = new List<string>();
+        var i = 0;
+        while (i < lines.Length)
+        {
+            if (lines[i].Trim() != LegacyBootOptionsHeader)
+            {
+                kept.Add(lines[i]);
+                i++;
+                continue;
+            }
+
+            // The old section started with a blank line; drop it too so no gap is left behind.
+            if (kept.Count > 0 && kept[^1].Trim().Length == 0)
+            {
+                kept.RemoveAt(kept.Count - 1);
+            }
+
+            i++;
+            if (i < lines.Length && lines[i].Trim() == "[all]")
+            {
+                i++;
+            }
+
+            while (i < lines.Length && LegacyBootOptionLines.Contains(lines[i].Trim()))
+            {
+                i++;
+            }
         }
 
         return string.Join("\n", kept);

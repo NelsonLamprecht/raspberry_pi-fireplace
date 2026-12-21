@@ -102,8 +102,8 @@ public class ShutdownButtonTests : IDisposable
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtparam=audio=on\n");
 
-        // Quiet boot and Bluetooth off add their own section, which is not part of this check.
-        var settings = new ImagerSettings { QuietBoot = false, DisableBluetooth = false };
+        // Everything on (the defaults), quiet boot and Bluetooth off included.
+        var settings = new ImagerSettings();
         var first = Prepare(settings);
         var second = Prepare(settings);
         var third = Prepare(settings);
@@ -111,7 +111,8 @@ public class ShutdownButtonTests : IDisposable
         Assert.Equal(first, second);
         Assert.Equal(first, third);
         Assert.EndsWith(
-            "\n\n" + DefaultBlock +
+            "\n\n# videoloop: boot options\n[all]\ndisable_splash=1\ndtoverlay=disable-bt\n# videoloop: end boot options\n" +
+            "\n" + DefaultBlock +
             "\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=60000\n# videoloop: end fan control\n",
             third);
         Assert.Equal(1, Count(third, "gpio-shutdown"));

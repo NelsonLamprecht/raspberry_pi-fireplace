@@ -448,9 +448,13 @@ install -m 0644 "$REPO/deploy/journald-videoloop.conf" "$MNT/etc/systemd/journal
 # firstboot.sh just before it switches the overlay on.
 install -m 0755 "$REPO/deploy/boot-status.sh" "$MNT/opt/videoloop/boot-status.sh"
 install -m 0644 "$REPO/deploy/videoloop-boot-status.service" "$MNT/etc/systemd/system/videoloop-boot-status.service"
-# Spins the fan for 5 s at every boot, just before the player. Enabled by firstboot.sh next to videoloop.service.
+# Spins the fan for 5 s at every boot, just before the player. Enabled here, not by firstboot.sh, so it runs on the
+# very first boot too (it skips itself without a fan or with videoloop/no-fan-self-test.txt).
 install -m 0755 "$REPO/deploy/fan-selftest.sh" "$MNT/opt/videoloop/fan-selftest.sh"
 install -m 0644 "$REPO/deploy/videoloop-fan-selftest.service" "$MNT/etc/systemd/system/videoloop-fan-selftest.service"
+in_chroot systemctl enable videoloop-fan-selftest.service
+[ -L "$MNT/etc/systemd/system/multi-user.target.wants/videoloop-fan-selftest.service" ] \
+  || die "videoloop-fan-selftest.service was not enabled"
 # Baked in so a card runs the script recorded in this image's manifest. cloud-init runs it as:
 #   bash /opt/videoloop/firstboot.sh /boot/firmware/videoloop
 install -m 0755 "$REPO/deploy/firstboot.sh" "$MNT/opt/videoloop/firstboot.sh"
