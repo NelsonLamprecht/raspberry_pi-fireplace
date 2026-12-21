@@ -152,11 +152,29 @@ public sealed class ImagerSettings
     /// <summary>The fan switches on at this temperature in °C and off again 10 °C lower (the overlay's default hysteresis).</summary>
     public int FanOnTemperatureC { get; set; } = 60;
 
-    /// <summary>BCM GPIO 2 to 27: the GPIO pins on the 40-pin header (0 and 1 are reserved for the HAT EEPROM).</summary>
-    public const int MinFanGpioPin = 2;
+    /// <summary>
+    /// Spin the fan at full speed for 5 s at every boot, just before the video starts, to show it works. False writes
+    /// videoloop/no-fan-self-test.txt for the image's fan-selftest.sh. Does nothing without <see cref="FanControl"/>.
+    /// </summary>
+    public bool FanSelfTest { get; set; } = true;
 
-    /// <inheritdoc cref="MinFanGpioPin"/>
-    public const int MaxFanGpioPin = 27;
+    /// <summary>
+    /// A button on this pin, held to ground, shuts the Pi down cleanly (the gpio-shutdown overlay in config.txt).
+    /// Harmless without a button, so on by default.
+    /// </summary>
+    public bool ShutdownButton { get; set; } = true;
+
+    /// <summary>
+    /// The BCM GPIO pin of the shutdown button. 3 = the NComputing RX420 case power button (not yet confirmed on the
+    /// hardware). GPIO 3 is the only pin that can also wake a halted Pi 4; it is I2C SCL, so it clashes with I2C.
+    /// </summary>
+    public int ShutdownButtonGpioPin { get; set; } = 3;
+
+    /// <summary>BCM GPIO 2 to 27: the GPIO pins on the 40-pin header (0 and 1 are reserved for the HAT EEPROM).</summary>
+    public const int MinGpioPin = 2;
+
+    /// <inheritdoc cref="MinGpioPin"/>
+    public const int MaxGpioPin = 27;
 
     /// <summary>40 °C: lower would run the fan almost all the time on a Pi at idle.</summary>
     public const int MinFanOnTemperatureC = 40;
@@ -188,10 +206,10 @@ public sealed class ImagerSettings
         }
 
         // The pin and temperature only matter when the fan overlay is written.
-        if (FanControl && (FanGpioPin < MinFanGpioPin || FanGpioPin > MaxFanGpioPin))
+        if (FanControl && (FanGpioPin < MinGpioPin || FanGpioPin > MaxGpioPin))
         {
             throw new InvalidOperationException(
-                $"FanGpioPin is {FanGpioPin}, but it must be a BCM GPIO pin from {MinFanGpioPin} to {MaxFanGpioPin}. " +
+                $"FanGpioPin is {FanGpioPin}, but it must be a BCM GPIO pin from {MinGpioPin} to {MaxGpioPin}. " +
                 "The NComputing RX420 case uses 12, the official Raspberry Pi 4 case fan 14. " +
                 "Set FanControl to false (or pass --no-fan) for no fan control.");
         }
@@ -201,6 +219,14 @@ public sealed class ImagerSettings
             throw new InvalidOperationException(
                 $"FanOnTemperatureC is {FanOnTemperatureC}, but it must be from {MinFanOnTemperatureC} to {MaxFanOnTemperatureC} °C " +
                 "(the default is 60).");
+        }
+
+        if (ShutdownButton && (ShutdownButtonGpioPin < MinGpioPin || ShutdownButtonGpioPin > MaxGpioPin))
+        {
+            throw new InvalidOperationException(
+                $"ShutdownButtonGpioPin is {ShutdownButtonGpioPin}, but it must be a BCM GPIO pin from {MinGpioPin} to {MaxGpioPin}. " +
+                "The default 3 is the only pin that can also wake a halted Pi. " +
+                "Set ShutdownButton to false (or pass --no-shutdown-button) for no shutdown button.");
         }
     }
 

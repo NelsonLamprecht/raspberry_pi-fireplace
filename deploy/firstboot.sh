@@ -5,7 +5,8 @@
 #   bash /opt/videoloop/firstboot.sh [payload folder]      (default: /boot/firmware/videoloop)
 #
 # The imager leaves the card's own files in the payload folder on the boot partition:
-#   video.mkv, appsettings.json, asound.conf, provenance.json (and no-overlay.txt when the overlay is off)
+#   video.mkv, appsettings.json, asound.conf, provenance.json (and no-overlay.txt when the overlay is off,
+#   no-fan-self-test.txt when the boot-time fan test is off)
 # This script copies them into place, switches the player on, then switches on the read-only overlay file
 # system and restarts once (see "Read-only root" below).
 # Output goes to /var/log/videoloop-firstboot.log as well as the boot log, and a diagnostics copy is left in

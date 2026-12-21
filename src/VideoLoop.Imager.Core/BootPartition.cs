@@ -18,6 +18,12 @@ public static class BootPartition
     /// </summary>
     public const string NoOverlayFile = "no-overlay.txt";
 
+    /// <summary>
+    /// The marker file in the "videoloop" folder that tells the image's fan-selftest.sh not to spin the fan at boot
+    /// (see <see cref="ImagerSettings.FanSelfTest"/>).
+    /// </summary>
+    public const string NoFanSelfTestFile = "no-fan-self-test.txt";
+
     /// <summary>The card's provenance record in the "videoloop" folder (see <see cref="Provenance"/>).</summary>
     public const string ProvenanceFile = "provenance.json";
 
@@ -63,6 +69,18 @@ public static class BootPartition
         else
         {
             WriteText(noOverlay, "Present: Video Loop's first boot leaves the root file system writable (no read-only overlay).\nDelete this file before the first boot to switch the overlay on.\n");
+        }
+
+        // Read at every boot by fan-selftest.sh, so it can also be deleted or added later on a PC. Removed when the
+        // setting is on, like the overlay marker.
+        var noFanSelfTest = Path.Combine(folder, NoFanSelfTestFile);
+        if (s.FanSelfTest)
+        {
+            File.Delete(noFanSelfTest);
+        }
+        else
+        {
+            WriteText(noFanSelfTest, "Present: Video Loop does not spin the fan for 5 s at boot (fan self-test off).\nDelete this file to switch the test on again.\n");
         }
 
         WriteText(Path.Combine(root, "user-data"), CloudInit.UserData(s, answers));
@@ -121,28 +139,26 @@ public static class BootPartition
     /// </summary>
     private static void ApplyBootOptions(string root, ImagerSettings s)
     {
-        var config = new StringBuilder();
-        if (s.QuietBoot)
-        {
-            // No rainbow square from the firmware at power-on.
-            config.AppendLine("disable_splash=1");
-        }
-
-        if (s.DisableBluetooth)
-        {
-            config.AppendLine("dtoverlay=disable-bt");
-        }
-
-        // Settings under [all] apply to every Pi model, whatever section the file ended in. The fan block is taken
-        // out first and put back last, so a card prepared twice still has exactly one, at the end.
+        // Settings under [all] apply to every Pi model, whatever section the file ended in. The imager's blocks are
+        // taken out first and put back last, in the order boot options, shutdown, fan, so a card prepared twice
+        // still has exactly one of each, at the end.
         var path = Path.Combine(root, "config.txt");
-        var text = WithoutFanBlock(File.ReadAllText(path), removeOtherGpioFan: s.FanControl);
-        if (config.Length > 0)
+        var text = WithoutLegacyBootOptions(File.ReadAllText(path));
+        text = WithoutBlock(text, BootOptionsBlockStart, BootOptionsBlockEnd, null);
+        text = WithoutBlock(text, FanBlockStart, FanBlockEnd, s.FanControl ? FanOverlay : null);
+        text = WithoutBlock(text, ShutdownBlockStart, ShutdownBlockEnd, s.ShutdownButton ? ShutdownOverlay : null);
+        text = text.TrimEnd('\n') + "\n";
+        var bootOptions = BootOptionsBlock(s);
+        if (bootOptions is not null)
         {
-            text = text.TrimEnd('\n') + "\n\n# Added by the Video Loop imager\n[all]\n" + config.ToString().ReplaceLineEndings("\n");
+            text += "\n" + bootOptions;
         }
 
-        text = text.TrimEnd('\n') + "\n";
+        if (s.ShutdownButton)
+        {
+            text += "\n" + ShutdownBlock(s);
+        }
+
         if (s.FanControl)
         {
             text += "\n" + FanBlock(s);
@@ -175,11 +191,33 @@ public static class BootPartition
         WriteText(cmdlinePath, line + "\n");
     }
 
+    /// <summary>First line of the imager's quiet boot / Bluetooth block in config.txt.</summary>
+    public const string BootOptionsBlockStart = "# videoloop: boot options";
+
+    /// <summary>Last line of the imager's quiet boot / Bluetooth block in config.txt.</summary>
+    public const string BootOptionsBlockEnd = "# videoloop: end boot options";
+
+    /// <summary>Header of the unmarked section earlier imager versions appended on every run.</summary>
+    private const string LegacyBootOptionsHeader = "# Added by the Video Loop imager";
+
+    /// <summary>The only lines earlier imager versions wrote under <see cref="LegacyBootOptionsHeader"/>.</summary>
+    private static readonly string[] LegacyBootOptionLines = ["disable_splash=1", "dtoverlay=disable-bt"];
+
     /// <summary>First line of the imager's fan block in config.txt.</summary>
     public const string FanBlockStart = "# videoloop: fan control";
 
     /// <summary>Last line of the imager's fan block in config.txt.</summary>
     public const string FanBlockEnd = "# videoloop: end fan control";
+
+    /// <summary>First line of the imager's shutdown button block in config.txt.</summary>
+    public const string ShutdownBlockStart = "# videoloop: shutdown button";
+
+    /// <summary>Last line of the imager's shutdown button block in config.txt.</summary>
+    public const string ShutdownBlockEnd = "# videoloop: end shutdown button";
+
+    private const string FanOverlay = "gpio-fan";
+
+    private const string ShutdownOverlay = "gpio-shutdown";
 
     /// <summary>
     /// The fan block for config.txt: the firmware's gpio-fan overlay switches the pin high above the temperature
@@ -189,22 +227,54 @@ public static class BootPartition
     {
         // The overlay takes the temperature in millidegrees Celsius (60 °C = 60000).
         var milliDegrees = s.FanOnTemperatureC * 1000;
-        return $"{FanBlockStart}\n[all]\ndtoverlay=gpio-fan,gpiopin={s.FanGpioPin},temp={milliDegrees}\n{FanBlockEnd}\n";
+        return $"{FanBlockStart}\n[all]\ndtoverlay={FanOverlay},gpiopin={s.FanGpioPin},temp={milliDegrees}\n{FanBlockEnd}\n";
+    }
+
+    /// <summary>The quiet boot and Bluetooth block for config.txt, or null when both options are off.</summary>
+    internal static string? BootOptionsBlock(ImagerSettings s)
+    {
+        var lines = new StringBuilder();
+        if (s.QuietBoot)
+        {
+            // No rainbow square from the firmware at power-on.
+            lines.Append("disable_splash=1\n");
+        }
+
+        if (s.DisableBluetooth)
+        {
+            lines.Append("dtoverlay=disable-bt\n");
+        }
+
+        if (lines.Length == 0)
+        {
+            return null;
+        }
+
+        return $"{BootOptionsBlockStart}\n[all]\n{lines}{BootOptionsBlockEnd}\n";
     }
 
     /// <summary>
-    /// config.txt with Linux line endings and without the imager's fan block from an earlier run. With
-    /// <paramref name="removeOtherGpioFan"/>, other dtoverlay=gpio-fan lines go too, so the new block replaces
-    /// them instead of adding a second fan overlay.
+    /// The shutdown button block for config.txt: the gpio-shutdown overlay shuts down cleanly when the pin is pulled
+    /// low. Its defaults (active_low=1, gpio_pull=up) suit a button to ground. On GPIO 3 a press also wakes a halted Pi.
     /// </summary>
-    internal static string WithoutFanBlock(string config, bool removeOtherGpioFan)
+    internal static string ShutdownBlock(ImagerSettings s)
+    {
+        return $"{ShutdownBlockStart}\n[all]\ndtoverlay={ShutdownOverlay},gpio_pin={s.ShutdownButtonGpioPin}\n{ShutdownBlockEnd}\n";
+    }
+
+    /// <summary>
+    /// config.txt with Linux line endings and without the imager's block between <paramref name="start"/> and
+    /// <paramref name="end"/> from an earlier run. With <paramref name="replacedOverlay"/>, other dtoverlay lines
+    /// for that overlay go too, so the new block replaces them instead of adding a second one.
+    /// </summary>
+    internal static string WithoutBlock(string config, string start, string end, string? replacedOverlay)
     {
         var kept = new List<string>();
         var inBlock = false;
         foreach (var line in config.ReplaceLineEndings("\n").Split('\n'))
         {
             var trimmed = line.Trim();
-            if (trimmed == FanBlockStart)
+            if (trimmed == start)
             {
                 inBlock = true;
                 continue;
@@ -212,7 +282,7 @@ public static class BootPartition
 
             if (inBlock)
             {
-                if (trimmed == FanBlockEnd)
+                if (trimmed == end)
                 {
                     inBlock = false;
                 }
@@ -220,7 +290,7 @@ public static class BootPartition
                 continue;
             }
 
-            if (removeOtherGpioFan && IsGpioFanLine(trimmed))
+            if (replacedOverlay is not null && IsOverlayLine(trimmed, replacedOverlay))
             {
                 continue;
             }
@@ -231,11 +301,50 @@ public static class BootPartition
         return string.Join("\n", kept);
     }
 
-    /// <summary>True for "dtoverlay=gpio-fan" with or without parameters (",gpiopin=...").</summary>
-    private static bool IsGpioFanLine(string trimmed)
+    /// <summary>
+    /// config.txt without the unmarked sections earlier imager versions appended on every run: the header line, the
+    /// "[all]" right after it and the known lines that follow. The same lines anywhere else are left alone.
+    /// </summary>
+    internal static string WithoutLegacyBootOptions(string config)
+    {
+        var lines = config.ReplaceLineEndings("\n").Split('\n');
+        var kept = new List<string>();
+        var i = 0;
+        while (i < lines.Length)
+        {
+            if (lines[i].Trim() != LegacyBootOptionsHeader)
+            {
+                kept.Add(lines[i]);
+                i++;
+                continue;
+            }
+
+            // The old section started with a blank line; drop it too so no gap is left behind.
+            if (kept.Count > 0 && kept[^1].Trim().Length == 0)
+            {
+                kept.RemoveAt(kept.Count - 1);
+            }
+
+            i++;
+            if (i < lines.Length && lines[i].Trim() == "[all]")
+            {
+                i++;
+            }
+
+            while (i < lines.Length && LegacyBootOptionLines.Contains(lines[i].Trim()))
+            {
+                i++;
+            }
+        }
+
+        return string.Join("\n", kept);
+    }
+
+    /// <summary>True for "dtoverlay=&lt;overlay&gt;" with or without parameters (",gpiopin=..."), not for longer names.</summary>
+    private static bool IsOverlayLine(string trimmed, string overlay)
     {
         var compact = trimmed.Replace(" ", "", StringComparison.Ordinal);
-        return compact == "dtoverlay=gpio-fan" || compact.StartsWith("dtoverlay=gpio-fan,", StringComparison.Ordinal);
+        return compact == $"dtoverlay={overlay}" || compact.StartsWith($"dtoverlay={overlay},", StringComparison.Ordinal);
     }
 
     /// <summary>

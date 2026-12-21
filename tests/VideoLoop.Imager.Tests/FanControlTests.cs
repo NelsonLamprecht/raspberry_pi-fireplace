@@ -76,7 +76,7 @@ public class FanControlTests : IDisposable
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtoverlay=gpio-fan,gpiopin=18\n");
 
-        var config = Prepare(new ImagerSettings { FanControl = false, QuietBoot = false, DisableBluetooth = false });
+        var config = Prepare(new ImagerSettings { FanControl = false, ShutdownButton = false, QuietBoot = false, DisableBluetooth = false });
 
         Assert.Equal("[all]\ndtoverlay=gpio-fan,gpiopin=18\n", config);
     }
