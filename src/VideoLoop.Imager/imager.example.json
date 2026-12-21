@@ -24,5 +24,9 @@
   "ReadOnlyOverlay": true,
   "QuietBoot": true,
   "DisableBluetooth": true,
+  "// FanControl": "Switch a fan on at FanOnTemperatureC (°C) on BCM GPIO FanGpioPin (2 to 27). The default 12 suits the NComputing RX420 case; the official Pi 4 case fan uses GPIO 14. Harmless without a fan.",
+  "FanControl": true,
+  "FanGpioPin": 12,
+  "FanOnTemperatureC": 60,
   "MaxDiskSizeGb": 64
 }

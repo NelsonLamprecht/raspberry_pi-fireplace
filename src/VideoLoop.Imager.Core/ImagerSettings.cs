@@ -138,6 +138,33 @@ public sealed class ImagerSettings
     public bool DisableBluetooth { get; set; } = true;
 
     /// <summary>
+    /// Let the Pi's firmware switch a fan on and off by temperature (the gpio-fan overlay in config.txt). Harmless on
+    /// a Pi without a fan, so on by default.
+    /// </summary>
+    public bool FanControl { get; set; } = true;
+
+    /// <summary>
+    /// The BCM GPIO pin that switches the fan. 12 = the NComputing RX420 case fan board; the official Raspberry Pi 4
+    /// case fan uses 14.
+    /// </summary>
+    public int FanGpioPin { get; set; } = 12;
+
+    /// <summary>The fan switches on at this temperature in °C and off again 10 °C lower (the overlay's default hysteresis).</summary>
+    public int FanOnTemperatureC { get; set; } = 60;
+
+    /// <summary>BCM GPIO 2 to 27: the GPIO pins on the 40-pin header (0 and 1 are reserved for the HAT EEPROM).</summary>
+    public const int MinFanGpioPin = 2;
+
+    /// <inheritdoc cref="MinFanGpioPin"/>
+    public const int MaxFanGpioPin = 27;
+
+    /// <summary>40 °C: lower would run the fan almost all the time on a Pi at idle.</summary>
+    public const int MinFanOnTemperatureC = 40;
+
+    /// <summary>85 °C: the Pi 4 starts throttling at about 80-85 °C, so higher would be too late.</summary>
+    public const int MaxFanOnTemperatureC = 85;
+
+    /// <summary>
     /// Disks bigger than this are never offered, so an external backup drive cannot be picked by mistake.
     /// 64 GB comfortably covers SD cards bought for a Pi; raise it if you use a bigger card.
     /// </summary>
@@ -158,6 +185,22 @@ public sealed class ImagerSettings
                 "overlay every update is written to RAM and lost at the next restart, so none would ever be kept. " +
                 "Set AutoUpdates to false (the default), or set ReadOnlyOverlay to false to keep the root file system " +
                 "writable and let updates stay.");
+        }
+
+        // The pin and temperature only matter when the fan overlay is written.
+        if (FanControl && (FanGpioPin < MinFanGpioPin || FanGpioPin > MaxFanGpioPin))
+        {
+            throw new InvalidOperationException(
+                $"FanGpioPin is {FanGpioPin}, but it must be a BCM GPIO pin from {MinFanGpioPin} to {MaxFanGpioPin}. " +
+                "The NComputing RX420 case uses 12, the official Raspberry Pi 4 case fan 14. " +
+                "Set FanControl to false (or pass --no-fan) for no fan control.");
+        }
+
+        if (FanControl && (FanOnTemperatureC < MinFanOnTemperatureC || FanOnTemperatureC > MaxFanOnTemperatureC))
+        {
+            throw new InvalidOperationException(
+                $"FanOnTemperatureC is {FanOnTemperatureC}, but it must be from {MinFanOnTemperatureC} to {MaxFanOnTemperatureC} °C " +
+                "(the default is 60).");
         }
     }
 
