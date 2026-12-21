@@ -425,13 +425,13 @@ for initrd in /boot/firmware/initramfs8 /boot/firmware/initramfs_2712; do
 done
 
 # Same user and groups as install.sh and videoloop.service (User=videoloop, Group=videoloop,
-# SupplementaryGroups=video render audio input tty i2c).
-for g in video render audio input tty i2c; do
+# SupplementaryGroups=video render audio input tty).
+for g in video render audio input tty; do
   in_chroot getent group "$g" >/dev/null || in_chroot groupadd --system "$g"
 done
 # useradd creates the matching "videoloop" group (USERGROUPS_ENAB) that Group=videoloop needs.
 in_chroot id videoloop >/dev/null 2>&1 || in_chroot useradd --system --create-home --shell /usr/sbin/nologin videoloop
-in_chroot usermod -aG video,render,audio,input,tty,i2c videoloop
+in_chroot usermod -aG video,render,audio,input,tty videoloop
 in_chroot getent group videoloop >/dev/null || die "the videoloop group was not created"
 
 install -d -m 0755 "$MNT/opt/videoloop"
@@ -439,10 +439,6 @@ install -m 0755 "$HOST_DIR/VideoLoopHost" "$MNT/opt/videoloop/VideoLoopHost"
 # Defaults only: firstboot.sh replaces this with the card's own settings.
 install -m 0644 "$HOST_DIR/appsettings.json" "$MNT/opt/videoloop/appsettings.json"
 install -m 0644 "$REPO/deploy/asound.conf" "$MNT/etc/asound.conf"
-# i2c-dev gives the I2C bus its /dev/i2c-1 once config.txt switches the bus on (an Argon ONE case fan, --fan argon).
-# Harmless without the bus; loaded at boot because the service may not load modules (ProtectKernelModules).
-install -d -m 0755 "$MNT/etc/modules-load.d"
-echo i2c-dev > "$MNT/etc/modules-load.d/videoloop-i2c.conf"
 # Installed but not enabled: firstboot.sh enables it once the video is in place.
 install -m 0644 "$REPO/deploy/videoloop.service" "$MNT/etc/systemd/system/videoloop.service"
 # With the overlay a persistent journal would live in RAM anyway: keep it in RAM on purpose, capped.

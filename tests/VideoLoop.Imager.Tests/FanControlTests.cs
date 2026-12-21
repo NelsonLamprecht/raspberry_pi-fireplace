@@ -33,7 +33,7 @@ public class FanControlTests : IDisposable
     }
 
     [Fact]
-    public void GpioFanControlIsOnByDefaultWithTheCaseFanPinAndSixtyDegrees()
+    public void FanControlIsOnByDefaultWithTheCaseFanPinAndSixtyDegrees()
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\r\ndtparam=audio=on\r\n");
 
@@ -64,7 +64,7 @@ public class FanControlTests : IDisposable
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
 
         Prepare(new ImagerSettings());
-        var config = Prepare(new ImagerSettings { FanMode = FanMode.Off });
+        var config = Prepare(new ImagerSettings { FanControl = false });
 
         Assert.DoesNotContain("gpio-fan", config);
         Assert.DoesNotContain(BootPartition.FanBlockStart, config);
@@ -76,7 +76,7 @@ public class FanControlTests : IDisposable
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtoverlay=gpio-fan,gpiopin=18\n");
 
-        var config = Prepare(new ImagerSettings { FanMode = FanMode.Off, QuietBoot = false, DisableBluetooth = false });
+        var config = Prepare(new ImagerSettings { FanControl = false, QuietBoot = false, DisableBluetooth = false });
 
         Assert.Equal("[all]\ndtoverlay=gpio-fan,gpiopin=18\n", config);
     }
@@ -125,7 +125,7 @@ public class FanControlTests : IDisposable
     {
         var json = Provenance.RedactedSettings(new ImagerSettings { FanGpioPin = 18 });
 
-        Assert.Equal("Gpio", (string?)json[nameof(ImagerSettings.FanMode)]);
+        Assert.True((bool?)json[nameof(ImagerSettings.FanControl)]);
         Assert.Equal(18, (int?)json[nameof(ImagerSettings.FanGpioPin)]);
         Assert.Equal(60, (int?)json[nameof(ImagerSettings.FanOnTemperatureC)]);
     }
@@ -157,106 +157,25 @@ public class FanControlTests : IDisposable
     [Fact]
     public void OutOfRangeFanValuesDoNotMatterWithFanControlOff()
     {
-        new ImagerSettings { FanMode = FanMode.Off, FanGpioPin = 99, FanOnTemperatureC = 0 }.Check();
+        new ImagerSettings { FanControl = false, FanGpioPin = 99, FanOnTemperatureC = 0 }.Check();
     }
 
     [Fact]
     public void FanOptionsAreRead()
     {
-        var parsed = ImagerArguments.Parse(["--fan", "gpio", "--fan-pin", "18", "--fan-temp", "65"]);
+        var parsed = ImagerArguments.Parse(["--fan", "--fan-pin", "18", "--fan-temp", "65"]);
 
-        Assert.Equal(FanMode.Gpio, parsed.FanMode);
+        Assert.True(parsed.FanControl);
         Assert.Equal(18, parsed.FanGpioPin);
         Assert.Equal(65, parsed.FanOnTemperatureC);
-        Assert.Equal(FanMode.ArgonI2c, ImagerArguments.Parse(["--fan", "argon"]).FanMode);
-        Assert.Equal(FanMode.Off, ImagerArguments.Parse(["--fan", "OFF"]).FanMode);
-        Assert.Null(ImagerArguments.Parse([]).FanMode);
-    }
-
-    [Theory]
-    [InlineData("on")]
-    [InlineData("ArgonI2c")]
-    [InlineData("14")]
-    public void AnUnknownFanModeIsRejected(string mode)
-    {
-        var error = Assert.Throws<ArgumentException>(() => ImagerArguments.Parse(["--fan", mode]));
-        Assert.Contains("gpio, argon or off", error.Message);
+        Assert.False(ImagerArguments.Parse(["--no-fan"]).FanControl);
+        Assert.Null(ImagerArguments.Parse([]).FanControl);
     }
 
     [Fact]
-    public void FanWithoutAModeIsRejected()
+    public void FanAndNoFanTogetherAreRejected()
     {
-        Assert.Throws<ArgumentException>(() => ImagerArguments.Parse(["--fan"]));
-        Assert.Throws<ArgumentException>(() => ImagerArguments.Parse(["--fan", "--list"]));
-    }
-
-    [Fact]
-    public void TheOldNoFanFlagIsRejected()
-    {
-        Assert.Throws<ArgumentException>(() => ImagerArguments.Parse(["--no-fan"]));
-    }
-
-    [Fact]
-    public void ArgonModeSwitchesOnTheI2cBusInsteadOfTheGpioFanOverlay()
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtoverlay=gpio-fan,gpiopin=14\n");
-
-        var config = Prepare(new ImagerSettings { FanMode = FanMode.ArgonI2c, QuietBoot = false, DisableBluetooth = false });
-
-        Assert.Equal("[all]\n\n# videoloop: fan control\n[all]\ndtparam=i2c_arm=on\n# videoloop: end fan control\n", config);
-    }
-
-    [Fact]
-    public void SwitchingFromGpioToArgonReplacesTheBlock()
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
-
-        Prepare(new ImagerSettings());
-        var config = Prepare(new ImagerSettings { FanMode = FanMode.ArgonI2c });
-
-        Assert.Equal(1, Count(config, BootPartition.FanBlockStart));
-        Assert.DoesNotContain("gpio-fan", config);
-        Assert.Equal(1, Count(config, "dtparam=i2c_arm=on"));
-    }
-
-    [Theory]
-    [InlineData(FanMode.ArgonI2c, "ArgonI2c")]
-    [InlineData(FanMode.Gpio, "Gpio")]
-    [InlineData(FanMode.Off, "Off")]
-    public void TheFanModeAndTemperatureGoToTheHostSettings(FanMode mode, string expected)
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
-
-        Prepare(new ImagerSettings { FanMode = mode, FanOnTemperatureC = 55 });
-
-        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(root, CloudInit.PayloadFolder, "appsettings.json")))!;
-        Assert.Equal(expected, (string?)json["Fan"]!["Mode"]);
-        Assert.Equal(55, (int?)json["Fan"]!["OnTemperatureC"]);
-    }
-
-    [Fact]
-    public void ArgonModeChecksTheTemperatureButNotThePin()
-    {
-        new ImagerSettings { FanMode = FanMode.ArgonI2c, FanGpioPin = 99 }.Check();
-
-        var error = Assert.Throws<InvalidOperationException>(new ImagerSettings { FanMode = FanMode.ArgonI2c, FanOnTemperatureC = 30 }.Check);
-        Assert.Contains("FanOnTemperatureC", error.Message);
-    }
-
-    [Fact]
-    public void AnUndefinedFanModeIsRefused()
-    {
-        var error = Assert.Throws<InvalidOperationException>(new ImagerSettings { FanMode = (FanMode)7 }.Check);
-        Assert.Contains("FanMode", error.Message);
-    }
-
-    [Fact]
-    public void TheFanModeIsReadByNameFromTheSettingsFile()
-    {
-        var file = Path.Combine(source, "imager.json");
-        File.WriteAllText(file, "{ \"FanMode\": \"ArgonI2c\" }");
-
-        Assert.Equal(FanMode.ArgonI2c, ImagerSettings.Load(file).FanMode);
+        Assert.Throws<ArgumentException>(() => ImagerArguments.Parse(["--fan", "--no-fan"]));
     }
 
     [Theory]

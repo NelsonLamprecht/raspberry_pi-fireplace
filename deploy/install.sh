@@ -17,10 +17,8 @@ if ! command -v mpv >/dev/null || ! command -v aplay >/dev/null; then
   apt-get install -y --no-install-recommends mpv alsa-utils
 fi
 
-# i2c is in Raspberry Pi OS already; created otherwise, because SupplementaryGroups= in videoloop.service needs it.
-getent group i2c >/dev/null || groupadd --system i2c
 id videoloop >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin videoloop
-usermod -aG video,render,audio,input,tty,i2c videoloop
+usermod -aG video,render,audio,input,tty videoloop
 
 install -d /opt/videoloop
 # The video is large (often ~1 GB), so show dd's live byte count on the terminal ([ -t 2 ]: stderr is one), else

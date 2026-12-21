@@ -77,7 +77,7 @@ public static class BootPartition
     }
 
     /// <summary>
-    /// The host's own appsettings.json from src/VideoLoop.Host, with the player and fan settings from imager.json
+    /// The host's own appsettings.json from src/VideoLoop.Host, with the player settings from imager.json
     /// laid over it, so every other setting keeps its tested default.
     /// </summary>
     private static string AppSettings(string hostAppSettings, ImagerSettings s)
@@ -94,12 +94,6 @@ public static class BootPartition
             // --aid=no tells mpv to ignore the clip's sound track entirely.
             player["ExtraArguments"] = new JsonArray("--aid=no");
         }
-
-        // The host's FanService drives the fan itself only in ArgonI2c mode; the other modes are recorded for the log.
-        var fan = json["Fan"] as JsonObject ?? new JsonObject();
-        json["Fan"] = fan;
-        fan["Mode"] = s.FanMode.ToString();
-        fan["OnTemperatureC"] = s.FanOnTemperatureC;
 
         return json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
     }
@@ -142,14 +136,14 @@ public static class BootPartition
         // Settings under [all] apply to every Pi model, whatever section the file ended in. The fan block is taken
         // out first and put back last, so a card prepared twice still has exactly one, at the end.
         var path = Path.Combine(root, "config.txt");
-        var text = WithoutFanBlock(File.ReadAllText(path), removeOtherGpioFan: s.FanMode != FanMode.Off);
+        var text = WithoutFanBlock(File.ReadAllText(path), removeOtherGpioFan: s.FanControl);
         if (config.Length > 0)
         {
             text = text.TrimEnd('\n') + "\n\n# Added by the Video Loop imager\n[all]\n" + config.ToString().ReplaceLineEndings("\n");
         }
 
         text = text.TrimEnd('\n') + "\n";
-        if (s.FanMode != FanMode.Off)
+        if (s.FanControl)
         {
             text += "\n" + FanBlock(s);
         }
@@ -188,17 +182,11 @@ public static class BootPartition
     public const string FanBlockEnd = "# videoloop: end fan control";
 
     /// <summary>
-    /// The fan block for config.txt. Gpio: the firmware's gpio-fan overlay switches the pin high above the temperature
-    /// and low again 10 °C below it. ArgonI2c: only the I2C bus on header pins 3 and 5 (/dev/i2c-1), through which
-    /// the host's FanService sets the Argon ONE fan's speed.
+    /// The fan block for config.txt: the firmware's gpio-fan overlay switches the pin high above the temperature
+    /// and low again 10 °C below it.
     /// </summary>
     internal static string FanBlock(ImagerSettings s)
     {
-        if (s.FanMode == FanMode.ArgonI2c)
-        {
-            return $"{FanBlockStart}\n[all]\ndtparam=i2c_arm=on\n{FanBlockEnd}\n";
-        }
-
         // The overlay takes the temperature in millidegrees Celsius (60 °C = 60000).
         var milliDegrees = s.FanOnTemperatureC * 1000;
         return $"{FanBlockStart}\n[all]\ndtoverlay=gpio-fan,gpiopin={s.FanGpioPin},temp={milliDegrees}\n{FanBlockEnd}\n";

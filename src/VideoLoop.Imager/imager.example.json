@@ -24,8 +24,8 @@
   "ReadOnlyOverlay": true,
   "QuietBoot": true,
   "DisableBluetooth": true,
-  "// FanMode": "Gpio: the firmware switches a fan on BCM GPIO FanGpioPin (2 to 27) at FanOnTemperatureC (°C); the official Pi 4 case fan uses GPIO 14, and it is harmless without a fan. ArgonI2c: the player sets an Argon ONE case fan's speed over I2C (address 0x1a) from FanOnTemperatureC up. Off: no fan control.",
-  "FanMode": "Gpio",
+  "// FanControl": "Switch a fan on at FanOnTemperatureC (°C) on BCM GPIO FanGpioPin (2 to 27). The official Pi 4 case fan uses GPIO 14. Harmless without a fan.",
+  "FanControl": true,
   "FanGpioPin": 14,
   "FanOnTemperatureC": 60,
   "MaxDiskSizeGb": 64
