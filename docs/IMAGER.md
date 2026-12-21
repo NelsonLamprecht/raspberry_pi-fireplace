@@ -35,6 +35,7 @@ Settings come from `imager.json` (copy `src/VideoLoop.Imager/imager.example.json
 | `--fan` / `--no-fan` | Switch automatic fan control on or off (overrides `FanControl`) |
 | `--fan-pin 12` | BCM GPIO pin of the fan, 2 to 27 (overrides `FanGpioPin`) |
 | `--fan-temp 60` | Temperature in °C the fan switches on at, 40 to 85 (overrides `FanOnTemperatureC`) |
+| `--fan-self-test` / `--no-fan-self-test` | Spin the fan for 5 s at every boot to show it works, or not (overrides `FanSelfTest`) |
 | `--shutdown-button` / `--no-shutdown-button` | Switch the clean-shutdown button on or off (overrides `ShutdownButton`) |
 | `--shutdown-pin 3` | BCM GPIO pin of the shutdown button, 2 to 27 (overrides `ShutdownButtonGpioPin`) |
 | `--config other.json` | Use this settings file. When given, it must exist: the imager stops rather than carry on with the defaults |
@@ -52,6 +53,7 @@ Anything else on the command line is an error, and a key in `imager.json` that i
    - `videoloop/`: the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, `asound.conf` for that HDMI port, and `provenance.json`, the record of how this card was written. `firstboot.sh` installs nothing: it copies these into place, switches the player on, deletes `video.mkv` from the boot partition, then switches on the [read-only overlay](#read-only-overlay) and restarts the Pi once. On a card written with a stock Raspberry Pi OS image, or with a Video Loop image older than the baked-in first-boot script, it stops with a clear message.
    - `config.txt` and `cmdline.txt`: quiet boot and Bluetooth off, if chosen, and fan control (on by default): a `dtoverlay=gpio-fan,gpiopin=12,temp=60000` line in a `# videoloop: fan control` block at the end of `config.txt`. Preparing a card again replaces the block (and any other `dtoverlay=gpio-fan` line) rather than adding a second one. The shutdown button (on by default) works the same way: a `dtoverlay=gpio-shutdown,gpio_pin=3` line in a `# videoloop: shutdown button` block just before the fan block.
    - `videoloop/no-overlay.txt`, only when `ReadOnlyOverlay` is false: tells `firstboot.sh` to leave the root file system writable.
+   - `videoloop/no-fan-self-test.txt`, only when `FanSelfTest` is false: tells the image's boot-time fan test to leave the fan alone. It is read at every boot, so it can also be added or deleted later on a PC.
 
 4. **Keeps a record** of the card on your PC as `out/cards/<UTC time>-<hostname>.json` in the repository (`out/` is ignored by git), the same JSON as the card's `provenance.json`. Run with `sudo` on macOS or Linux, these files belong to root.
 
@@ -256,6 +258,7 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | `FanControl` | true | The firmware switches a fan on above `FanOnTemperatureC` and off 10 °C below it (`gpio-fan` overlay). Harmless on a Pi without a fan; `--no-fan` or false leaves `config.txt` without it |
 | `FanGpioPin` | 12 | BCM GPIO pin that switches the fan, 2 to 27. 12 is the fan board in the NComputing RX420 case; the official Raspberry Pi 4 case fan uses GPIO 14 (`--fan-pin 14`) |
 | `FanOnTemperatureC` | 60 | Temperature in °C the fan switches on at, 40 to 85 |
+| `FanSelfTest` | true | At every boot, just before the video starts, the fan runs at full speed for 5 s so you can see or hear that it works (`videoloop-fan-selftest.service`, enabled by `firstboot.sh`; it skips itself when there is no `gpio-fan` overlay). Check it with `journalctl -u videoloop-fan-selftest`. `--no-fan-self-test` or false writes `videoloop/no-fan-self-test.txt`. Needs an image built with the service (a release newer than this setting) |
 | `ShutdownButton` | true | A button from `ShutdownButtonGpioPin` to ground shuts the Pi down cleanly (`gpio-shutdown` overlay); on GPIO 3, pressing it again while halted wakes the Pi. Harmless without a button; `--no-shutdown-button` or false leaves `config.txt` without it |
 | `ShutdownButtonGpioPin` | 3 | BCM GPIO pin of the button, 2 to 27. 3 is meant to be the NComputing RX420 case's power button, not yet confirmed: hold the button and run `pinctrl get 3`, which reads `lo` while it is pressed. GPIO 3 is the only pin that can wake a halted Pi 4. It is also I2C SCL, so it clashes with I2C (`dtparam=i2c_arm=on`); pick another pin (losing wake) if you need I2C |
 | `AutoUpdates` | false | Installs unattended-upgrades (needs network). Only allowed with `ReadOnlyOverlay` false: with the overlay on, every update would be written to RAM and lost at the next restart, so the imager refuses the combination before touching a card |
@@ -285,6 +288,7 @@ ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./in
 
   It reads the same `videoloop/` folder on the boot partition (pass another folder as its argument if needed), writes a fresh `firstboot-log.txt`, and on success switches on the overlay and restarts once, exactly as the first boot would have. Running it again after a success is harmless but restarts the Pi. Writing the card again with the imager is the clean alternative.
 - **The overlay did not come up:** `videoloop/boot2-status.txt` says `ext4` instead of `overlay` under `findmnt /`. `firstboot-log.txt` says why it was not switched on (no `overlayroot` in the image, or `raspi-config` failed). See [Read-only overlay](#read-only-overlay).
+- **The fan does not spin at boot:** `journalctl -u videoloop-fan-selftest -b` says what the 5 s fan test did: `no gpio-fan, skipping` means the `gpio-fan` overlay is missing from `config.txt` (`FanControl` off) or did not load; `off` means `videoloop/no-fan-self-test.txt` is on the boot partition. If it says the fan was on but nothing moved, check the wiring and `FanGpioPin`. An image older than the setting has no such service.
 - **What happened before a power cut:** `videoloop/events.log` on the boot partition; the journal starts empty at every boot.
 
 ## Limits worth knowing

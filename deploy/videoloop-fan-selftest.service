@@ -1,0 +1,32 @@
+# Runs deploy/fan-selftest.sh at every boot, just before the player: the fan spins at full speed for 5 s so it can be
+# seen or heard working. Skips quietly when there is no gpio-fan (FanControl off) or when
+# videoloop/no-fan-self-test.txt is on the boot partition. Log: journalctl -u videoloop-fan-selftest
+[Unit]
+Description=Video Loop: spin the fan for 5 s at boot to show it works
+# The fan's cooling device appears once the gpio-fan driver is loaded.
+After=sysinit.target systemd-modules-load.service
+# The boot partition holds the opt-out marker.
+RequiresMountsFor=/boot/firmware
+Before=videoloop.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/videoloop/fan-selftest.sh /boot/firmware/videoloop
+# 5 s of spinning plus slack; the script's trap still turns the fan off if this is ever hit.
+TimeoutStartSec=30
+StandardOutput=journal
+StandardError=journal
+
+# ----- Sandboxing -----
+# Runs as root and must write /sys/class/thermal, so ProtectKernelTunables (read-only /sys) is deliberately NOT set.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=full
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateNetwork=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

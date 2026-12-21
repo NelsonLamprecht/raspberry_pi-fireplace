@@ -127,7 +127,7 @@ done
 [ -f "$HOST_DIR/VideoLoopHost" ] || die "not found: $HOST_DIR/VideoLoopHost (dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o <dir>)"
 [ -f "$HOST_DIR/appsettings.json" ] || die "not found: $HOST_DIR/appsettings.json"
 for f in asound.conf videoloop.service firstboot.sh journald-videoloop.conf videoloop-boot-status.service boot-status.sh \
-  collect-sources.sh; do
+  videoloop-fan-selftest.service fan-selftest.sh collect-sources.sh; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
 done
 for f in docs/SOURCE-OFFER.md THIRD-PARTY-NOTICES.md; do
@@ -448,6 +448,9 @@ install -m 0644 "$REPO/deploy/journald-videoloop.conf" "$MNT/etc/systemd/journal
 # firstboot.sh just before it switches the overlay on.
 install -m 0755 "$REPO/deploy/boot-status.sh" "$MNT/opt/videoloop/boot-status.sh"
 install -m 0644 "$REPO/deploy/videoloop-boot-status.service" "$MNT/etc/systemd/system/videoloop-boot-status.service"
+# Spins the fan for 5 s at every boot, just before the player. Enabled by firstboot.sh next to videoloop.service.
+install -m 0755 "$REPO/deploy/fan-selftest.sh" "$MNT/opt/videoloop/fan-selftest.sh"
+install -m 0644 "$REPO/deploy/videoloop-fan-selftest.service" "$MNT/etc/systemd/system/videoloop-fan-selftest.service"
 # Baked in so a card runs the script recorded in this image's manifest. cloud-init runs it as:
 #   bash /opt/videoloop/firstboot.sh /boot/firmware/videoloop
 install -m 0755 "$REPO/deploy/firstboot.sh" "$MNT/opt/videoloop/firstboot.sh"
@@ -488,6 +491,8 @@ asound-conf-sha256: $(sha256sum "$REPO/deploy/asound.conf" | cut -d' ' -f1)
 journald-conf-sha256: $(sha256sum "$REPO/deploy/journald-videoloop.conf" | cut -d' ' -f1)
 boot-status-sha256: $(sha256sum "$REPO/deploy/boot-status.sh" | cut -d' ' -f1)
 boot-status-service-sha256: $(sha256sum "$REPO/deploy/videoloop-boot-status.service" | cut -d' ' -f1)
+fan-selftest-sha256: $(sha256sum "$REPO/deploy/fan-selftest.sh" | cut -d' ' -f1)
+fan-selftest-service-sha256: $(sha256sum "$REPO/deploy/videoloop-fan-selftest.service" | cut -d' ' -f1)
 EOF
 # The ${...} are dpkg-query's own format fields, not shell variables, so the single quotes are deliberate.
 # shellcheck disable=SC2016

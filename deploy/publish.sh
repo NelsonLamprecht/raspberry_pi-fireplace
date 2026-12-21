@@ -7,5 +7,5 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 OUT=artifacts/pi
 rm -rf "$OUT"
 dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o "$OUT"
-cp deploy/install.sh deploy/videoloop.service deploy/asound.conf "$OUT/"
+cp deploy/install.sh deploy/videoloop.service deploy/asound.conf deploy/fan-selftest.sh deploy/videoloop-fan-selftest.service "$OUT/"
 echo "Ready: $OUT  (copy it, plus video.mkv, to the Pi)"

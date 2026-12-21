@@ -112,7 +112,8 @@ The installer:
 - creates an unprivileged `videoloop` user,
 - puts the clip at `/opt/videoloop/video.mkv`, the host at `/opt/videoloop/VideoLoopHost` and its settings at `/opt/videoloop/appsettings.json` (an existing settings file is kept),
 - makes HDMI the default sound output (`/etc/asound.conf`),
-- installs and starts `videoloop.service`, which runs the host on every boot and turns off the login prompt on the screen.
+- installs and starts `videoloop.service`, which runs the host on every boot and turns off the login prompt on the screen,
+- installs `videoloop-fan-selftest.service`, which runs the fan at full speed for 5 s at every boot, just before the video starts, so you can see or hear that it works. It needs the `gpio-fan` overlay in `/boot/firmware/config.txt` (the imager writes it) and skips itself without it; an empty `/boot/firmware/videoloop/no-fan-self-test.txt` switches it off.
 
 The video should start within a few seconds. After a reboot it comes back by itself. A normal Pi OS Lite boot takes roughly 15 to 25 seconds before the video appears.
 
@@ -148,6 +149,7 @@ This setup was assembled to the documentation but **has not been run on real Pi 
 
 - **Is first boot done?** The screen shows `[Video Loop]` progress lines. The green LED double-blinks (heartbeat) while setting up, blinks fast if first boot failed, and returns to normal (disk activity) when done. On later boots a `Video Loop first boot: OK` or `FAILED` line appears above the login prompt; on failure read `videoloop/firstboot-log.txt` on the card's boot partition from a PC.
 - **Later status:** log in and run `journalctl -u videoloop -f` to follow the player's messages live.
+- **Is the fan working?** It runs for 5 s at every boot, just before the video starts. `journalctl -u videoloop-fan-selftest -b` shows what the test did (`no gpio-fan, skipping` = no fan overlay in `config.txt`). The service is part of the image, so a card needs an image release that includes it.
 - **Changes disappear after a restart (card written with the imager):** the image switches on a read-only overlay after first boot, so writes go to RAM. Switch it off with `sudo raspi-config nonint disable_overlayfs` and restart before changing anything; see [Read-only overlay](IMAGER.md#read-only-overlay).
 - **Black screen:** `journalctl -u videoloop -b` shows the host's messages (it logs every start, restart and the reason) and mpv's. Make sure `/boot/firmware/config.txt` has `dtoverlay=vc4-kms-v3d` (the default) and not `vc4-fkms-v3d`.
 - **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run mpv by hand over SSH after `sudo systemctl stop videoloop`: `sudo -u videoloop mpv --vo=drm --fullscreen --loop-file=inf /opt/videoloop/video.mkv`. You can set `HardwareDecoding` to `no` in `appsettings.json` to compare. If it only stutters, prepare a lighter clip with `--size 1280x720`.

@@ -43,10 +43,14 @@ if [ ! -f /opt/videoloop/appsettings.json ] && [ -f "$HERE/appsettings.json" ]; 
 fi
 install -m 0644 "$HERE/asound.conf" /etc/asound.conf
 install -m 0644 "$HERE/videoloop.service" /etc/systemd/system/videoloop.service
+# Spins the fan for 5 s at every boot, just before the player; skips itself when there is no gpio-fan overlay.
+install -m 0755 "$HERE/fan-selftest.sh" /opt/videoloop/fan-selftest.sh
+install -m 0644 "$HERE/videoloop-fan-selftest.service" /etc/systemd/system/videoloop-fan-selftest.service
 
 # The video player owns the screen on tty1, so switch off the login prompt there.
 systemctl disable --now getty@tty1.service 2>/dev/null || true
 systemctl daemon-reload
 systemctl enable videoloop.service
+systemctl enable videoloop-fan-selftest.service
 systemctl restart videoloop.service
 echo "Installed. It starts on every boot. Logs: journalctl -u videoloop -f"

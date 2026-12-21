@@ -25,6 +25,8 @@
     <File Path="deploy/base-image.env" />
     <File Path="deploy/boot-status.sh" />
     <File Path="deploy/videoloop-boot-status.service" />
+    <File Path="deploy/fan-selftest.sh" />
+    <File Path="deploy/videoloop-fan-selftest.service" />
     <File Path="deploy/journald-videoloop.conf" />
   </Folder>
   <Project Path="src/VideoLoop.Host/VideoLoop.Host.csproj" />

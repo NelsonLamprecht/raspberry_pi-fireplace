@@ -18,6 +18,12 @@ public static class BootPartition
     /// </summary>
     public const string NoOverlayFile = "no-overlay.txt";
 
+    /// <summary>
+    /// The marker file in the "videoloop" folder that tells the image's fan-selftest.sh not to spin the fan at boot
+    /// (see <see cref="ImagerSettings.FanSelfTest"/>).
+    /// </summary>
+    public const string NoFanSelfTestFile = "no-fan-self-test.txt";
+
     /// <summary>The card's provenance record in the "videoloop" folder (see <see cref="Provenance"/>).</summary>
     public const string ProvenanceFile = "provenance.json";
 
@@ -63,6 +69,18 @@ public static class BootPartition
         else
         {
             WriteText(noOverlay, "Present: Video Loop's first boot leaves the root file system writable (no read-only overlay).\nDelete this file before the first boot to switch the overlay on.\n");
+        }
+
+        // Read at every boot by fan-selftest.sh, so it can also be deleted or added later on a PC. Removed when the
+        // setting is on, like the overlay marker.
+        var noFanSelfTest = Path.Combine(folder, NoFanSelfTestFile);
+        if (s.FanSelfTest)
+        {
+            File.Delete(noFanSelfTest);
+        }
+        else
+        {
+            WriteText(noFanSelfTest, "Present: Video Loop does not spin the fan for 5 s at boot (fan self-test off).\nDelete this file to switch the test on again.\n");
         }
 
         WriteText(Path.Combine(root, "user-data"), CloudInit.UserData(s, answers));

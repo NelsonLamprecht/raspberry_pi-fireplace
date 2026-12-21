@@ -5,7 +5,8 @@
 #   bash /opt/videoloop/firstboot.sh [payload folder]      (default: /boot/firmware/videoloop)
 #
 # The imager leaves the card's own files in the payload folder on the boot partition:
-#   video.mkv, appsettings.json, asound.conf, provenance.json (and no-overlay.txt when the overlay is off)
+#   video.mkv, appsettings.json, asound.conf, provenance.json (and no-overlay.txt when the overlay is off,
+#   no-fan-self-test.txt when the boot-time fan test is off)
 # This script copies them into place, switches the player on, then switches on the read-only overlay file
 # system and restarts once (see "Read-only root" below).
 # Output goes to /var/log/videoloop-firstboot.log as well as the boot log, and a diagnostics copy is left in
@@ -213,6 +214,10 @@ touch "$HERE/events.log" "$HERE/events.log.1" || echo "WARNING: could not create
 systemctl disable --now getty@tty1.service || true
 systemctl daemon-reload
 systemctl enable videoloop.service
+# Spins the fan for 5 s at every later boot, just before the player (skips itself without a fan or with
+# videoloop/no-fan-self-test.txt). Information only, so a failure is just a warning.
+systemctl enable videoloop-fan-selftest.service \
+  || echo "WARNING: could not enable videoloop-fan-selftest.service; the fan self-test will not run at boot."
 systemctl restart videoloop.service
 
 # Report whether the player came up, so the log (and firstboot-log.txt) says so plainly. The service may

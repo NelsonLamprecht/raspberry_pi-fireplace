@@ -153,6 +153,12 @@ public sealed class ImagerSettings
     public int FanOnTemperatureC { get; set; } = 60;
 
     /// <summary>
+    /// Spin the fan at full speed for 5 s at every boot, just before the video starts, to show it works. False writes
+    /// videoloop/no-fan-self-test.txt for the image's fan-selftest.sh. Does nothing without <see cref="FanControl"/>.
+    /// </summary>
+    public bool FanSelfTest { get; set; } = true;
+
+    /// <summary>
     /// A button on this pin, held to ground, shuts the Pi down cleanly (the gpio-shutdown overlay in config.txt).
     /// Harmless without a button, so on by default.
     /// </summary>

@@ -21,6 +21,9 @@ public sealed class ImagerArguments
                                  NComputing RX420 case; the official Pi 4 case fan uses 14)
           --fan-temp <celsius>   temperature the fan switches on at, 40 to 85 (overrides FanOnTemperatureC;
                                  default: 60)
+          --fan-self-test / --no-fan-self-test
+                                 spin the fan for 5 s at every boot to show it works, or not (overrides
+                                 FanSelfTest; default: on)
           --shutdown-button / --no-shutdown-button
                                  switch the clean-shutdown button on or off (overrides ShutdownButton;
                                  default: on)
@@ -55,6 +58,9 @@ public sealed class ImagerArguments
     /// <summary>The temperature named with --fan-temp, or null.</summary>
     public int? FanOnTemperatureC { get; private set; }
 
+    /// <summary>--fan-self-test (true) or --no-fan-self-test (false), or null when neither was given.</summary>
+    public bool? FanSelfTest { get; private set; }
+
     /// <summary>--shutdown-button (true) or --no-shutdown-button (false), or null when neither was given.</summary>
     public bool? ShutdownButton { get; private set; }
 
@@ -69,8 +75,8 @@ public sealed class ImagerArguments
 
     /// <summary>
     /// Reads the arguments. Throws <see cref="ArgumentException"/> for an unknown argument, an option given
-    /// twice, an option whose value is missing or not a whole number where one is needed, --fan with --no-fan, or
-    /// --shutdown-button with --no-shutdown-button. The pin and temperature ranges are checked later, with the settings (<see cref="ImagerSettings.Check"/>).
+    /// twice, an option whose value is missing or not a whole number where one is needed, --fan with --no-fan,
+    /// --fan-self-test with --no-fan-self-test, or --shutdown-button with --no-shutdown-button. The pin and temperature ranges are checked later, with the settings (<see cref="ImagerSettings.Check"/>).
     /// </summary>
     public static ImagerArguments Parse(IReadOnlyList<string> args)
     {
@@ -133,6 +139,16 @@ public sealed class ImagerArguments
 
                 case "--fan-temp":
                     result.FanOnTemperatureC = IntValue(args, ref i, name);
+                    break;
+
+                case "--fan-self-test":
+                case "--no-fan-self-test":
+                    if (result.FanSelfTest is not null)
+                    {
+                        throw new ArgumentException("--fan-self-test and --no-fan-self-test cannot both be given.");
+                    }
+
+                    result.FanSelfTest = name == "--fan-self-test";
                     break;
 
                 case "--shutdown-button":

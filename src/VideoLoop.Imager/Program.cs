@@ -91,6 +91,11 @@ static async Task<int> RunAsync(string[] args, CancellationToken cancel)
         settings.FanOnTemperatureC = options.FanOnTemperatureC.Value;
     }
 
+    if (options.FanSelfTest is not null)
+    {
+        settings.FanSelfTest = options.FanSelfTest.Value;
+    }
+
     if (options.ShutdownButton is not null)
     {
         settings.ShutdownButton = options.ShutdownButton.Value;
