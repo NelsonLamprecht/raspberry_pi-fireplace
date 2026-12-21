@@ -91,6 +91,16 @@ static async Task<int> RunAsync(string[] args, CancellationToken cancel)
         settings.FanOnTemperatureC = options.FanOnTemperatureC.Value;
     }
 
+    if (options.ShutdownButton is not null)
+    {
+        settings.ShutdownButton = options.ShutdownButton.Value;
+    }
+
+    if (options.ShutdownButtonGpioPin is not null)
+    {
+        settings.ShutdownButtonGpioPin = options.ShutdownButtonGpioPin.Value;
+    }
+
     settings.AllowUnverifiedImage = options.AllowUnverified;
 
     var platform = DiskPlatform.Current;

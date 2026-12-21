@@ -21,6 +21,11 @@ public sealed class ImagerArguments
                                  NComputing RX420 case; the official Pi 4 case fan uses 14)
           --fan-temp <celsius>   temperature the fan switches on at, 40 to 85 (overrides FanOnTemperatureC;
                                  default: 60)
+          --shutdown-button / --no-shutdown-button
+                                 switch the clean-shutdown button on or off (overrides ShutdownButton;
+                                 default: on)
+          --shutdown-pin <gpio>  BCM GPIO pin of the shutdown button, 2 to 27 (overrides ShutdownButtonGpioPin;
+                                 default: 3, the only pin that can also wake a halted Pi)
           --config <file>        use this settings file (default: imager.json; it must exist when given)
           --list                 only show the disks and whether each may be written
           --help                 show this help
@@ -50,6 +55,12 @@ public sealed class ImagerArguments
     /// <summary>The temperature named with --fan-temp, or null.</summary>
     public int? FanOnTemperatureC { get; private set; }
 
+    /// <summary>--shutdown-button (true) or --no-shutdown-button (false), or null when neither was given.</summary>
+    public bool? ShutdownButton { get; private set; }
+
+    /// <summary>The pin named with --shutdown-pin, or null.</summary>
+    public int? ShutdownButtonGpioPin { get; private set; }
+
     /// <summary>--list: show the disks and stop.</summary>
     public bool List { get; private set; }
 
@@ -58,8 +69,8 @@ public sealed class ImagerArguments
 
     /// <summary>
     /// Reads the arguments. Throws <see cref="ArgumentException"/> for an unknown argument, an option given
-    /// twice, an option whose value is missing or not a whole number where one is needed, or --fan with --no-fan.
-    /// The fan pin and temperature ranges are checked later, with the settings (<see cref="ImagerSettings.Check"/>).
+    /// twice, an option whose value is missing or not a whole number where one is needed, --fan with --no-fan, or
+    /// --shutdown-button with --no-shutdown-button. The pin and temperature ranges are checked later, with the settings (<see cref="ImagerSettings.Check"/>).
     /// </summary>
     public static ImagerArguments Parse(IReadOnlyList<string> args)
     {
@@ -122,6 +133,20 @@ public sealed class ImagerArguments
 
                 case "--fan-temp":
                     result.FanOnTemperatureC = IntValue(args, ref i, name);
+                    break;
+
+                case "--shutdown-button":
+                case "--no-shutdown-button":
+                    if (result.ShutdownButton is not null)
+                    {
+                        throw new ArgumentException("--shutdown-button and --no-shutdown-button cannot both be given.");
+                    }
+
+                    result.ShutdownButton = name == "--shutdown-button";
+                    break;
+
+                case "--shutdown-pin":
+                    result.ShutdownButtonGpioPin = IntValue(args, ref i, name);
                     break;
 
                 default:

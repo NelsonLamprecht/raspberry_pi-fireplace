@@ -28,5 +28,8 @@
   "FanControl": true,
   "FanGpioPin": 12,
   "FanOnTemperatureC": 60,
+  "// ShutdownButton": "A button from BCM GPIO ShutdownButtonGpioPin (2 to 27) to ground shuts the Pi down cleanly. 3 (unconfirmed) is the NComputing RX420 power button and the only pin that also wakes a halted Pi; it clashes with I2C. Harmless without a button.",
+  "ShutdownButton": true,
+  "ShutdownButtonGpioPin": 3,
   "MaxDiskSizeGb": 64
 }
