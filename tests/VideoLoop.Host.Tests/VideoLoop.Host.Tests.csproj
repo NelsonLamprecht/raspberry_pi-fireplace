@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Checks for the parts of the Pi host that can be tested without mpv or a Pi: the restart backoff, the
-       settings validator and the power-cut-proof event log (line format and rotation). Run: dotnet test -->
+       settings validator, the power-cut-proof event log (line format and rotation) and the diagnostics log. Run: dotnet test -->
   <PropertyGroup>
     <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
     <TargetFramework>$(VideoLoopTfm)</TargetFramework>

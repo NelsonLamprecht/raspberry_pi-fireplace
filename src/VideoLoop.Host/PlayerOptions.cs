@@ -98,4 +98,21 @@ internal sealed class PlayerOptions
     /// Rotate events.log to events.log.1 past this size. 256 KiB is several thousand lines, months of normal running.
     /// </summary>
     public long EventsLogMaxBytes { get; set; } = 256 * 1024;
+
+    // ---------------------------------------------------------------- diagnostics log
+
+    /// <summary>
+    /// Playback diagnostics (see DiagnosticsReporter): decoder, dropped frames, temperature and clock, one line at a
+    /// time while the video plays. Empty = off. Opened by systemd in the same way as EventsLogPath.
+    /// </summary>
+    public string DiagnosticsLogPath { get; set; } = "/boot/firmware/videoloop/diagnostics.log";
+
+    /// <summary>
+    /// Rotate diagnostics.log to diagnostics.log.1 past this size. 256 KiB is about 1000 lines: at one line every
+    /// 5 minutes, over 3 days in each of the two files.
+    /// </summary>
+    public long DiagnosticsLogMaxBytes { get; set; } = 256 * 1024;
+
+    /// <summary>Seconds between two lines. 300 = 5 minutes, so the card gets only a few small writes an hour.</summary>
+    public double DiagnosticsIntervalSeconds { get; set; } = 300;
 }

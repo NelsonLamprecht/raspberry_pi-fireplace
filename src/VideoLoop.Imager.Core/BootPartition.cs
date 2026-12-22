@@ -140,14 +140,17 @@ public static class BootPartition
     private static void ApplyBootOptions(string root, ImagerSettings s)
     {
         // Settings under [all] apply to every Pi model, whatever section the file ended in. The imager's blocks are
-        // taken out first and put back last, in the order boot options, shutdown, fan, so a card prepared twice
-        // still has exactly one of each, at the end.
+        // taken out first and put back last, in the order auto-detect, boot options, shutdown, fan, so a card prepared
+        // twice still has exactly one of each, at the end.
         var path = Path.Combine(root, "config.txt");
         var text = WithoutLegacyBootOptions(File.ReadAllText(path));
+        text = WithoutBlock(text, AutoDetectBlockStart, AutoDetectBlockEnd, null);
+        text = WithoutSettings(text, AutoDetectKeys);
         text = WithoutBlock(text, BootOptionsBlockStart, BootOptionsBlockEnd, null);
         text = WithoutBlock(text, FanBlockStart, FanBlockEnd, s.FanControl ? FanOverlay : null);
         text = WithoutBlock(text, ShutdownBlockStart, ShutdownBlockEnd, s.ShutdownButton ? ShutdownOverlay : null);
         text = text.TrimEnd('\n') + "\n";
+        text += "\n" + AutoDetectBlock();
         var bootOptions = BootOptionsBlock(s);
         if (bootOptions is not null)
         {
@@ -194,6 +197,15 @@ public static class BootPartition
         WriteText(cmdlinePath, line + "\n");
     }
 
+    /// <summary>First line of the imager's camera / display auto-detect block in config.txt.</summary>
+    public const string AutoDetectBlockStart = "# videoloop: auto-detect off";
+
+    /// <summary>Last line of the imager's camera / display auto-detect block in config.txt.</summary>
+    public const string AutoDetectBlockEnd = "# videoloop: end auto-detect off";
+
+    /// <summary>The firmware's auto-detect settings; stock Raspberry Pi OS sets both to 1.</summary>
+    private static readonly string[] AutoDetectKeys = ["camera_auto_detect", "display_auto_detect"];
+
     /// <summary>First line of the imager's quiet boot / Bluetooth block in config.txt.</summary>
     public const string BootOptionsBlockStart = "# videoloop: boot options";
 
@@ -231,6 +243,17 @@ public static class BootPartition
         // The overlay takes the temperature in millidegrees Celsius (70 °C = 70000).
         var milliDegrees = s.FanOnTemperatureC * 1000;
         return $"{FanBlockStart}\n[all]\ndtoverlay={FanOverlay},gpiopin={s.FanGpioPin},temp={milliDegrees}\n{FanBlockEnd}\n";
+    }
+
+    /// <summary>
+    /// The auto-detect block for config.txt, always written: the firmware does not look for a camera or a DSI display
+    /// and load overlays for them. The player uses neither; HDMI is not affected.
+    /// </summary>
+    internal static string AutoDetectBlock()
+    {
+        // 0 = off.
+        var lines = string.Concat(AutoDetectKeys.Select(key => $"{key}=0\n"));
+        return $"{AutoDetectBlockStart}\n[all]\n{lines}{AutoDetectBlockEnd}\n";
     }
 
     /// <summary>The quiet boot and Bluetooth block for config.txt, or null when both options are off.</summary>
@@ -340,6 +363,17 @@ public static class BootPartition
             }
         }
 
+        return string.Join("\n", kept);
+    }
+
+    /// <summary>
+    /// config.txt with Linux line endings and without any active "key=value" line for <paramref name="keys"/>, in
+    /// whatever section it is. Commented-out lines and longer names are kept.
+    /// </summary>
+    internal static string WithoutSettings(string config, string[] keys)
+    {
+        // Text before the first "=" is the key.
+        var kept = config.ReplaceLineEndings("\n").Split('\n').Where(line => !keys.Contains(line.Split('=')[0].Trim()));
         return string.Join("\n", kept);
     }
 
