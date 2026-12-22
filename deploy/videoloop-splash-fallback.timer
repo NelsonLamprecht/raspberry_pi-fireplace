@@ -1,0 +1,10 @@
+# Runs videoloop-splash-fallback.service once per boot, so the loading screen never stays up forever.
+[Unit]
+Description=Video Loop: check that the loading screen has gone
+
+[Timer]
+# 60 s after power-on: a normal boot has the video on screen well before that.
+OnBootSec=60
+
+[Install]
+WantedBy=timers.target

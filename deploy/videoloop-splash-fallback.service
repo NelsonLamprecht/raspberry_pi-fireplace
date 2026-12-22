@@ -1,0 +1,20 @@
+# Started by videoloop-splash-fallback.timer: when the loading screen is still up because the player never started,
+# closes it and shows the login prompt instead. Skips itself (no failed unit) in the normal case.
+[Unit]
+Description=Video Loop: close the loading screen when the player did not start
+# On the first boot cloud-final.service runs firstboot.sh, which can take many minutes: this job then waits for it.
+After=cloud-final.service videoloop.service
+
+[Service]
+Type=oneshot
+# The loading screen is still running. A failing ExecCondition skips the unit without marking it failed.
+ExecCondition=/usr/bin/plymouth --ping
+# Not while the first boot is about to restart: "Loading" stays up until then.
+ExecCondition=/bin/sh -c '! systemctl is-active --quiet videoloop-overlay-reboot.service'
+ExecStart=-/usr/bin/plymouth quit
+# Plymouth removes its pid file itself; this covers a crash, as the login prompt waits for the file to be gone.
+ExecStart=/bin/rm -f /run/plymouth/pid
+# --no-block: queue it and finish, rather than wait inside another job.
+ExecStart=/usr/bin/systemctl start --no-block getty@tty1.service
+# None of this takes more than a moment.
+TimeoutStartSec=30

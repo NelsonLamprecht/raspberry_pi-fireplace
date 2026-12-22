@@ -25,6 +25,9 @@
 # base-image-mode line says which of pinned, latest or local was used, and <image>.base-image.env holds the
 # values that pin this exact base (copy it over deploy/base-image.env to rebuild from it).
 #
+# The loading screen (deploy/splash, shown by Plymouth from early boot until the player takes the screen) is
+# installed here and only shows with "splash" on the kernel command line, which the imager adds with QuietBoot.
+#
 # videoloop.service is installed but NOT enabled: firstboot.sh (baked into the image as
 # /opt/videoloop/firstboot.sh and run by cloud-init on the card's first boot) enables it once the card's own
 # video and settings are in place.
@@ -127,8 +130,18 @@ done
 [ -f "$HOST_DIR/VideoLoopHost" ] || die "not found: $HOST_DIR/VideoLoopHost (dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o <dir>)"
 [ -f "$HOST_DIR/appsettings.json" ] || die "not found: $HOST_DIR/appsettings.json"
 for f in asound.conf videoloop.service firstboot.sh journald-videoloop.conf videoloop-boot-status.service boot-status.sh \
-  videoloop-fan-selftest.service fan-selftest.sh remount-fs-videoloop.conf swap-videoloop.conf collect-sources.sh; do
+  videoloop-fan-selftest.service fan-selftest.sh remount-fs-videoloop.conf swap-videoloop.conf collect-sources.sh \
+  splash-kernel-option-videoloop.conf getty-tty1-videoloop.conf videoloop-splash-fallback.service \
+  videoloop-splash-fallback.timer splash/videoloop.plymouth splash/videoloop.script; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
+done
+# The loading screen's pictures: every name videoloop.script loads, in both sizes (made by splash/make-images.py).
+SPLASH_FILES=(videoloop.plymouth videoloop.script)
+for name in loading setup power bar-track bar-fill dot; do
+  for height in 1080 2160; do
+    [ -f "$REPO/deploy/splash/$name-$height.png" ] || die "not found: $REPO/deploy/splash/$name-$height.png (run deploy/splash/make-images.py)"
+    SPLASH_FILES+=("$name-$height.png")
+  done
 done
 for f in docs/SOURCE-OFFER.md THIRD-PARTY-NOTICES.md; do
   [ -f "$REPO/$f" ] || die "not found: $REPO/$f"
@@ -405,9 +418,28 @@ in_chroot() {
 }
 
 # ----- Install -----
-echo "Installing mpv, alsa-utils and overlayroot"
+echo "Installing mpv, alsa-utils, overlayroot and plymouth"
 in_chroot apt-get update
-in_chroot apt-get install -y --no-install-recommends mpv alsa-utils overlayroot
+in_chroot apt-get install -y --no-install-recommends mpv alsa-utils overlayroot plymouth
+# The loading screen is a "script" theme. That plugin has lived in the plymouth package itself, but the bigger
+# plymouth-themes also exists: only fetch it when the plugin is not there, and stop when it is in neither.
+splash_plugin() {
+  # $(...) runs inside the chroot, so the single quotes are deliberate.
+  # shellcheck disable=SC2016
+  in_chroot sh -c 'test -f "$(plymouth --get-splash-plugin-path)/script.so"'
+}
+if ! splash_plugin; then
+  in_chroot apt-get install -y --no-install-recommends plymouth-themes
+fi
+splash_plugin || die "Plymouth's script.so plugin is in neither plymouth nor plymouth-themes: the loading screen would not work"
+# The theme must be the default before the initramfs is built below, which copies only the default theme.
+SPLASH_DIR=/usr/share/plymouth/themes/videoloop
+install -d -m 0755 "$MNT$SPLASH_DIR"
+for f in "${SPLASH_FILES[@]}"; do
+  install -m 0644 "$REPO/deploy/splash/$f" "$MNT$SPLASH_DIR/$f"
+done
+in_chroot plymouth-set-default-theme videoloop
+[ "$(in_chroot plymouth-set-default-theme)" = videoloop ] || die "the videoloop loading screen is not Plymouth's default theme"
 # overlayroot (for firstboot.sh's "raspi-config nonint enable_overlayfs") works from the initramfs: build it
 # for every kernel now and check, so the Pi never needs network or an initramfs rebuild for it.
 in_chroot update-initramfs -u -k all
@@ -425,6 +457,11 @@ for initrd in /boot/firmware/initramfs8 /boot/firmware/initramfs_2712; do
 
   in_chroot lsinitramfs "$initrd" | grep overlayroot >/dev/null || die "overlayroot is missing from $initrd (the initramfs the firmware actually loads)"
   echo "Checked: overlayroot is in $initrd"
+  # The same for the loading screen: without any of these it would only appear late in the boot, or never.
+  for f in "$SPLASH_DIR/videoloop.script" plymouth/script.so sbin/plymouthd; do
+    in_chroot lsinitramfs "$initrd" | grep -F "${f#/}" >/dev/null || die "$f (loading screen) is missing from $initrd (the initramfs the firmware actually loads)"
+  done
+  echo "Checked: the loading screen is in $initrd"
 done
 
 # Same user and groups as install.sh and videoloop.service (User=videoloop, Group=videoloop,
@@ -463,6 +500,31 @@ install -m 0644 "$REPO/deploy/videoloop-fan-selftest.service" "$MNT/etc/systemd/
 in_chroot systemctl enable videoloop-fan-selftest.service
 [ -L "$MNT/etc/systemd/system/multi-user.target.wants/videoloop-fan-selftest.service" ] \
   || die "videoloop-fan-selftest.service was not enabled"
+# ----- Loading screen units -----
+# Only start Plymouth with "splash" on the kernel command line, and keep the login prompt off the TV while it runs.
+for unit in plymouth-start plymouth-reboot; do
+  [ -f "$MNT/usr/lib/systemd/system/$unit.service" ] || die "the plymouth package has no $unit.service: deploy/splash-kernel-option-videoloop.conf would have no effect"
+  install -d -m 0755 "$MNT/etc/systemd/system/$unit.service.d"
+  install -m 0644 "$REPO/deploy/splash-kernel-option-videoloop.conf" "$MNT/etc/systemd/system/$unit.service.d/videoloop.conf"
+done
+install -d -m 0755 "$MNT/etc/systemd/system/getty@tty1.service.d"
+install -m 0644 "$REPO/deploy/getty-tty1-videoloop.conf" "$MNT/etc/systemd/system/getty@tty1.service.d/videoloop.conf"
+# plymouth-quit and plymouth-quit-wait: the first would close the loading screen as soon as the system is up, but
+# cloud-init only runs firstboot.sh after that. Just delaying it would hang the boot: the login prompt waits for
+# plymouth-quit-wait, the rest of the boot for the login prompt, and cloud-init for the rest of the boot. So the
+# player, firstboot.sh or videoloop-splash-fallback closes it instead.
+# plymouth-poweroff and plymouth-halt: "Loading" while the Pi shuts down would be wrong. plymouth-reboot stays.
+for unit in plymouth-quit plymouth-quit-wait plymouth-poweroff plymouth-halt; do
+  in_chroot systemctl mask "$unit.service"
+  [ "$(readlink "$MNT/etc/systemd/system/$unit.service")" = /dev/null ] || die "$unit.service was not masked"
+done
+# Closes the loading screen 60 s after power-on (on the first boot: after firstboot.sh) if the player never started.
+install -m 0644 "$REPO/deploy/videoloop-splash-fallback.service" "$MNT/etc/systemd/system/videoloop-splash-fallback.service"
+install -m 0644 "$REPO/deploy/videoloop-splash-fallback.timer" "$MNT/etc/systemd/system/videoloop-splash-fallback.timer"
+in_chroot systemctl enable videoloop-splash-fallback.timer
+[ -L "$MNT/etc/systemd/system/timers.target.wants/videoloop-splash-fallback.timer" ] \
+  || die "videoloop-splash-fallback.timer was not enabled"
+
 # Baked in so a card runs the script recorded in this image's manifest. cloud-init runs it as:
 #   bash /opt/videoloop/firstboot.sh /boot/firmware/videoloop
 install -m 0755 "$REPO/deploy/firstboot.sh" "$MNT/opt/videoloop/firstboot.sh"
@@ -507,6 +569,11 @@ boot-status-sha256: $(sha256sum "$REPO/deploy/boot-status.sh" | cut -d' ' -f1)
 boot-status-service-sha256: $(sha256sum "$REPO/deploy/videoloop-boot-status.service" | cut -d' ' -f1)
 fan-selftest-sha256: $(sha256sum "$REPO/deploy/fan-selftest.sh" | cut -d' ' -f1)
 fan-selftest-service-sha256: $(sha256sum "$REPO/deploy/videoloop-fan-selftest.service" | cut -d' ' -f1)
+splash-theme-sha256: $(cd "$REPO/deploy/splash" && sha256sum "${SPLASH_FILES[@]}" | sha256sum | cut -d' ' -f1)
+splash-kernel-option-conf-sha256: $(sha256sum "$REPO/deploy/splash-kernel-option-videoloop.conf" | cut -d' ' -f1)
+getty-tty1-conf-sha256: $(sha256sum "$REPO/deploy/getty-tty1-videoloop.conf" | cut -d' ' -f1)
+splash-fallback-service-sha256: $(sha256sum "$REPO/deploy/videoloop-splash-fallback.service" | cut -d' ' -f1)
+splash-fallback-timer-sha256: $(sha256sum "$REPO/deploy/videoloop-splash-fallback.timer" | cut -d' ' -f1)
 EOF
 # The ${...} are dpkg-query's own format fields, not shell variables, so the single quotes are deliberate.
 # shellcheck disable=SC2016

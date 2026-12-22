@@ -7,8 +7,8 @@
 # The imager leaves the card's own files in the payload folder on the boot partition:
 #   video.mkv, appsettings.json, asound.conf, provenance.json (and no-overlay.txt when the overlay is off,
 #   no-fan-self-test.txt when the boot-time fan test is off)
-# This script copies them into place, switches the player on, then switches on the read-only overlay file
-# system and restarts once (see "Read-only root" below).
+# This script copies them into place, enables the player, switches on the read-only overlay file system and
+# restarts once (see "Read-only root" below). The player starts after that restart; without one it starts right away.
 # Output goes to /var/log/videoloop-firstboot.log as well as the boot log, and a diagnostics copy is left in
 # the payload folder as firstboot-log.txt.
 set -euo pipefail
@@ -21,11 +21,13 @@ exec > >(tee -a /var/log/videoloop-firstboot.log) 2>&1
 TEE_PID=$!
 
 # ----- What the person in front of the TV sees -----
-# The Pi usually has no network and nobody logs in, so progress is shown three ways:
-#   1. status lines printed straight onto the HDMI console (/dev/tty1), so they appear even over the
-#      login prompt;
-#   2. the green activity LED (see led_* below);
-#   3. a one-line result above the login prompt (/etc/issue.d/videoloop.issue), shown on every later boot.
+# The Pi usually has no network and nobody logs in, so progress is shown four ways:
+#   1. the loading screen with a progress bar (Plymouth, theme in deploy/splash), when "splash" is on the kernel
+#      command line (the imager's QuietBoot);
+#   2. status lines printed straight onto the HDMI console (/dev/tty1), so they appear even over the
+#      login prompt. The loading screen covers them until it quits;
+#   3. the green activity LED (see led_* below);
+#   4. a one-line result above the login prompt (/etc/issue.d/videoloop.issue), shown on every later boot.
 # None of this may stop the setup, so every write has "|| true". "2>/dev/null" comes before "> file" on purpose:
 # redirects apply left to right, so the error from a failed open is already silenced.
 
@@ -33,6 +35,21 @@ TEE_PID=$!
 status() {
   echo "[Video Loop] $*"
   printf '\n[Video Loop] %s\n' "$*" 2>/dev/null > /dev/tty1 || true
+}
+
+# Tell the loading screen what to show; deploy/splash/videoloop.script lists the messages. Does nothing without
+# Plymouth or when it is not running. timeout: 5 s, so a stuck Plymouth cannot hold up the setup.
+splash_status() {
+  command -v plymouth >/dev/null || return 0
+  timeout 5 plymouth update --status="$1" >/dev/null 2>&1 || true
+}
+
+# Close the loading screen, so the text console is visible. Plymouth removes its pid file when it quits; remove it
+# here too in case Plymouth crashed, because getty@tty1 (the login prompt) does not start while the file exists.
+splash_quit() {
+  command -v plymouth >/dev/null || return 0
+  timeout 5 plymouth quit >/dev/null 2>&1 || true
+  rm -f /run/plymouth/pid || true
 }
 
 # Where the screen-only progress goes. A variable so the progress code can be tested against a plain file
@@ -96,9 +113,16 @@ write_diagnostics() {
 
   # On failure, report on screen, LED and login prompt first, so the FAILED line also lands in the log below.
   if [ "$rc" -ne 0 ]; then
+    splash_quit
     led_failure
     write_issue "Video Loop first boot: FAILED - see /boot/firmware/videoloop/firstboot-log.txt"
     status "FAILED (exit code $rc). Details: /boot/firmware/videoloop/firstboot-log.txt - read it on a PC or log in and run: sudo cat /var/log/videoloop-firstboot.log"
+    # The login prompt was held back while the loading screen was up. Not when the player is running or being
+    # retried: it conflicts with the prompt, so starting the prompt would stop it. --no-block: don't wait for it.
+    case "$(systemctl is-active videoloop.service 2>/dev/null || true)" in
+      active | activating | reloading) ;;
+      *) systemctl start --no-block getty@tty1.service || true ;;
+    esac
   fi
 
   # Flush the log before copying it: restoring fd 1/2 closes our end of the pipe, so tee sees end-of-input,
@@ -143,6 +167,7 @@ write_diagnostics() {
 trap write_diagnostics EXIT
 echo "Video Loop first boot: $(date)"
 led_setup
+splash_status videoloop-setup
 status "First boot setup started - please wait, do not power off"
 
 # Belt and braces: keep the legacy first-boot user wizard off on later boots (headless, no keyboard).
@@ -181,29 +206,67 @@ fi
 
 # Tell the viewer roughly how much is being copied, since a large clip takes a while on an SD card.
 # Information only: if stat fails the size is just left out.
-video_mb="$(stat -c %s "$HERE/video.mkv" 2>/dev/null || true)"
-if [ -n "$video_mb" ]; then
-  status "Copying the video (about $(( video_mb / 1024 / 1024 )) MB)..." # bytes to MiB
+video_bytes="$(stat -c %s "$HERE/video.mkv" 2>/dev/null || true)"
+if [ -n "$video_bytes" ]; then
+  status "Copying the video (about $(( video_bytes / 1024 / 1024 )) MB)..." # bytes to MiB
 else
   status "Copying the video..."
 fi
 
+# How much of the copy is really on the card, in percent. dd's own count runs far ahead of the card, because writes
+# first go to RAM, so subtract what the kernel still has to write (Dirty + Writeback in /proc/meminfo, in kB).
+#   copied_percent <file being written> <full size in bytes>
+copied_percent() {
+  local written waiting_kb percent
+  written="$(stat -c %s "$1" 2>/dev/null || echo 0)"
+  waiting_kb="$(awk '/^(Dirty|Writeback):/ { sum += $2 } END { print sum + 0 }' /proc/meminfo 2>/dev/null || echo 0)"
+  percent=$(( (written - waiting_kb * 1024) * 100 / $2 ))
+  if [ "$percent" -lt 0 ]; then
+    percent=0
+  elif [ "$percent" -gt 100 ]; then
+    percent=100
+  fi
+  echo "$percent"
+}
+
+# Copy the video, updating the loading screen's progress bar once a second. Returns dd's exit status.
+#   copy_video <from> <to> <size in bytes, empty if unknown> <dd's status= value>
+copy_video() {
+  local pid percent shown=-1
+  # bs=4M: large blocks for speed; conv=fsync: finish only once the data is on the card.
+  dd if="$1" of="$2" bs=4M conv=fsync status="$4" &
+  pid=$!
+  # An unknown (or zero) size has no percentage: the loading screen then shows no bar.
+  if [ "${3:-0}" -gt 0 ]; then
+    while kill -0 "$pid" 2>/dev/null; do
+      percent="$(copied_percent "$2" "$3")"
+      # Other programs' writes also count as "still to write", so the number can drop; the bar never goes back.
+      if [ "$percent" -gt "$shown" ]; then
+        shown="$percent"
+        splash_status "videoloop-copy:$shown"
+      fi
+      sleep 1
+    done
+  fi
+  wait "$pid" || return
+  if [ "${3:-0}" -gt 0 ]; then
+    splash_status videoloop-copy:100
+  fi
+}
+
 # The video (often ~1 GB) is slow to copy from FAT, so show dd's live byte count on the screen when possible.
-# bs=4M: large blocks for speed; conv=fsync: finish only once the data is on the card. Temporary name, then
-# rename, so a running player never sees a half-written file.
+# Temporary name, then rename, so a running player never sees a half-written file.
 VIDEO_TMP=/opt/videoloop/video.mkv.tmp
 # ":" with an append redirect just tests whether $TTY can be opened for writing.
 if { : 2>/dev/null >> "$TTY"; } 2>/dev/null; then
   # Progress and dd's own messages go to the screen only, so say in the log if it failed.
-  dd if="$HERE/video.mkv" of="$VIDEO_TMP" bs=4M conv=fsync status=progress 2>>"$TTY" || { echo "ERROR: copying the video failed" >&2; exit 1; }
+  copy_video "$HERE/video.mkv" "$VIDEO_TMP" "$video_bytes" progress 2>>"$TTY" || { echo "ERROR: copying the video failed" >&2; exit 1; }
   printf '\n' 2>/dev/null >> "$TTY" || true
 else
-  dd if="$HERE/video.mkv" of="$VIDEO_TMP" bs=4M conv=fsync status=none
+  copy_video "$HERE/video.mkv" "$VIDEO_TMP" "$video_bytes" none || { echo "ERROR: copying the video failed" >&2; exit 1; }
 fi
 chmod 0644 "$VIDEO_TMP"
 mv -f "$VIDEO_TMP" /opt/videoloop/video.mkv
-
-status "Starting the video loop..."
 
 # The player's power-cut-proof event log (EventsLogPath). systemd opens these files for the unprivileged player
 # (OpenFile= in videoloop.service), but OpenFile= does not create them, so create them here as root.
@@ -213,26 +276,8 @@ touch "$HERE/events.log" "$HERE/events.log.1" || echo "WARNING: could not create
 # the image but not enabled, so a card that never ran this setup does not start a player with no video.
 systemctl disable --now getty@tty1.service || true
 systemctl daemon-reload
+# Enabled for the next boots, but not started yet: see "Start the player" below.
 systemctl enable videoloop.service
-systemctl restart videoloop.service
-
-# Report whether the player came up, so the log (and firstboot-log.txt) says so plainly. The service may
-# take a moment to start, so wait up to 15 seconds. This is information only: the script does not fail.
-active=no
-for _ in $(seq 1 15); do
-  if systemctl is-active --quiet videoloop; then
-    active=yes
-    break
-  fi
-
-  sleep 1
-done
-
-if [ "$active" = yes ]; then
-  echo "videoloop.service is active."
-else
-  echo "WARNING: videoloop.service is not active after 15 seconds; see firstboot-log.txt on the boot partition."
-fi
 
 # Free the boot partition: firmware and kernel updates need room there, and everything is in
 # /opt/videoloop now. The small files stay as a record of this card's settings.
@@ -265,14 +310,42 @@ else
   fi
 fi
 
+restarting=no
 if [ "$overlay" = yes ]; then
   # Restart once for the overlay, but not from here: rebooting inside cloud-init would rerun this script. A
   # transient unit waits for cloud-init to finish (timeout 600 s = 10 min), then restarts.
   if systemd-run --unit=videoloop-overlay-reboot --description="Video Loop: restart to switch on the read-only overlay" \
       /bin/sh -c 'timeout 600 cloud-init status --wait >/dev/null 2>&1; sync; systemctl reboot'; then
-    echo "Restart scheduled for when cloud-init has finished."
+    restarting=yes
+    echo "Restart scheduled for when cloud-init has finished; the video starts after it."
+    splash_status videoloop-restarting
   else
     echo "WARNING: could not schedule the restart; the read-only overlay starts at the next power-on."
+  fi
+fi
+
+# ----- Start the player -----
+# Only when no restart is coming: otherwise the video would play for a second or two and be cut off by the restart.
+if [ "$restarting" = no ]; then
+  status "Starting the video loop..."
+  systemctl restart videoloop.service
+
+  # Report whether the player came up, so the log (and firstboot-log.txt) says so plainly. The service may
+  # take a moment to start, so wait up to 15 seconds. This is information only: the script does not fail.
+  active=no
+  for _ in $(seq 1 15); do
+    if systemctl is-active --quiet videoloop; then
+      active=yes
+      break
+    fi
+
+    sleep 1
+  done
+
+  if [ "$active" = yes ]; then
+    echo "videoloop.service is active."
+  else
+    echo "WARNING: videoloop.service is not active after 15 seconds; see firstboot-log.txt on the boot partition."
   fi
 fi
 echo "Video Loop first boot finished."
@@ -282,8 +355,11 @@ echo "Video Loop first boot finished."
 led_success
 if [ "$overlay" = yes ]; then
   write_issue "Video Loop first boot: OK, read-only overlay on ($(date 2>/dev/null || true))"
-  status "Done - restarting once to switch on the read-only overlay, then the video starts"
 else
   write_issue "Video Loop first boot: OK ($(date 2>/dev/null || true))"
+fi
+if [ "$restarting" = yes ]; then
+  status "Done - restarting once to switch on the read-only overlay, then the video starts"
+else
   status "Done - the video should start now"
 fi

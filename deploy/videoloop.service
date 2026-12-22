@@ -29,6 +29,10 @@ StandardInput=tty
 StandardOutput=journal
 StandardError=journal
 
+# Close the loading screen (Plymouth) first: mpv cannot use the screen while Plymouth holds the DRM device.
+# --retain-splash leaves its last picture up instead of flashing the text console. "+": as root, which Plymouth
+# requires; "-": carry on when it fails, for example because Plymouth is not installed or not running.
+ExecStartPre=+-/usr/bin/plymouth quit --retain-splash
 ExecStart=/opt/videoloop/VideoLoopHost
 
 # The host already restarts mpv by itself. This only covers the host itself crashing.
