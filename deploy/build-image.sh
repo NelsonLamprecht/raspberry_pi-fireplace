@@ -132,7 +132,7 @@ done
 for f in asound.conf videoloop.service firstboot.sh journald-videoloop.conf videoloop-boot-status.service boot-status.sh \
   videoloop-fan-selftest.service fan-selftest.sh remount-fs-videoloop.conf swap-videoloop.conf collect-sources.sh \
   splash-kernel-option-videoloop.conf getty-tty1-videoloop.conf videoloop-splash-fallback.service \
-  videoloop-splash-fallback.timer splash/videoloop.plymouth splash/videoloop.script; do
+  videoloop-splash-fallback.timer cloud-init-console-videoloop.conf splash/videoloop.plymouth splash/videoloop.script; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
 done
 # The loading screen's pictures: every name videoloop.script loads, in both sizes (made by splash/make-images.py).
@@ -509,6 +509,12 @@ for unit in plymouth-start plymouth-reboot; do
 done
 install -d -m 0755 "$MNT/etc/systemd/system/getty@tty1.service.d"
 install -m 0644 "$REPO/deploy/getty-tty1-videoloop.conf" "$MNT/etc/systemd/system/getty@tty1.service.d/videoloop.conf"
+# Keep cloud-init's messages off the TV between the loading screen and the video.
+for unit in cloud-init-main cloud-init-local cloud-init-network cloud-config cloud-final; do
+  [ -f "$MNT/usr/lib/systemd/system/$unit.service" ] || die "the base image has no $unit.service: deploy/cloud-init-console-videoloop.conf would have no effect (check how the base image starts cloud-init now)"
+  install -d -m 0755 "$MNT/etc/systemd/system/$unit.service.d"
+  install -m 0644 "$REPO/deploy/cloud-init-console-videoloop.conf" "$MNT/etc/systemd/system/$unit.service.d/videoloop.conf"
+done
 # plymouth-quit and plymouth-quit-wait: the first would close the loading screen as soon as the system is up, but
 # cloud-init only runs firstboot.sh after that. Just delaying it would hang the boot: the login prompt waits for
 # plymouth-quit-wait, the rest of the boot for the login prompt, and cloud-init for the rest of the boot. So the
@@ -574,6 +580,7 @@ splash-kernel-option-conf-sha256: $(sha256sum "$REPO/deploy/splash-kernel-option
 getty-tty1-conf-sha256: $(sha256sum "$REPO/deploy/getty-tty1-videoloop.conf" | cut -d' ' -f1)
 splash-fallback-service-sha256: $(sha256sum "$REPO/deploy/videoloop-splash-fallback.service" | cut -d' ' -f1)
 splash-fallback-timer-sha256: $(sha256sum "$REPO/deploy/videoloop-splash-fallback.timer" | cut -d' ' -f1)
+cloud-init-console-conf-sha256: $(sha256sum "$REPO/deploy/cloud-init-console-videoloop.conf" | cut -d' ' -f1)
 EOF
 # The ${...} are dpkg-query's own format fields, not shell variables, so the single quotes are deliberate.
 # shellcheck disable=SC2016
