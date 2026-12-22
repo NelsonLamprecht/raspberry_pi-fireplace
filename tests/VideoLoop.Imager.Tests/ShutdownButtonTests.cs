@@ -113,7 +113,7 @@ public class ShutdownButtonTests : IDisposable
         Assert.EndsWith(
             "\n\n# videoloop: boot options\n[all]\ndisable_splash=1\ndtoverlay=disable-bt\n# videoloop: end boot options\n" +
             "\n" + DefaultBlock +
-            "\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=60000\n# videoloop: end fan control\n",
+            "\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=70000\n# videoloop: end fan control\n",
             third);
         Assert.Equal(1, Count(third, "gpio-shutdown"));
         Assert.Equal(1, Count(third, "gpio-fan"));

@@ -65,7 +65,7 @@ public class BootOptionsTests : IDisposable
             Path.Combine(root, "config.txt"),
             "[all]\ndtparam=audio=on\n\n# Added by the Video Loop imager\n[all]\ndisable_splash=1\ndtoverlay=disable-bt\n" +
             "\n# Added by the Video Loop imager\n[all]\ndisable_splash=1\ndtoverlay=disable-bt\n" +
-            "\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=60000\n# videoloop: end fan control\n");
+            "\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=70000\n# videoloop: end fan control\n");
 
         var config = Prepare(new ImagerSettings { ShutdownButton = false, FanControl = false });
 

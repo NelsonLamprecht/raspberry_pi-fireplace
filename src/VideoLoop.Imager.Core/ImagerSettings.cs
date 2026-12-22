@@ -149,8 +149,11 @@ public sealed class ImagerSettings
     /// </summary>
     public int FanGpioPin { get; set; } = 12;
 
-    /// <summary>The fan switches on at this temperature in °C and off again 10 °C lower (the overlay's default hysteresis).</summary>
-    public int FanOnTemperatureC { get; set; } = 60;
+    /// <summary>
+    /// The fan switches on at this temperature in °C (default 70) and off again about 10 °C lower, so near 60 °C (the
+    /// overlay's default hysteresis).
+    /// </summary>
+    public int FanOnTemperatureC { get; set; } = 70;
 
     /// <summary>
     /// Spin the fan at full speed for 5 s at every boot, just before the video starts, to show it works. False writes
