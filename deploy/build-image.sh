@@ -127,7 +127,7 @@ done
 [ -f "$HOST_DIR/VideoLoopHost" ] || die "not found: $HOST_DIR/VideoLoopHost (dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o <dir>)"
 [ -f "$HOST_DIR/appsettings.json" ] || die "not found: $HOST_DIR/appsettings.json"
 for f in asound.conf videoloop.service firstboot.sh journald-videoloop.conf videoloop-boot-status.service boot-status.sh \
-  videoloop-fan-selftest.service fan-selftest.sh collect-sources.sh; do
+  videoloop-fan-selftest.service fan-selftest.sh remount-fs-videoloop.conf swap-videoloop.conf collect-sources.sh; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
 done
 for f in docs/SOURCE-OFFER.md THIRD-PARTY-NOTICES.md; do
@@ -371,6 +371,9 @@ done
 
 # Without cloud-init (Bookworm or older) the cards would boot to a login prompt and never set themselves up.
 [ -d "$MNT/etc/cloud" ] || die "the base image has no /etc/cloud, so cloud-init is not installed: use Raspberry Pi OS Lite (64-bit) Trixie or newer"
+# The remount and swap drop-ins installed below would silently do nothing without the unit and package they configure.
+[ -f "$MNT/usr/lib/systemd/system/systemd-remount-fs.service" ] || die "the base image has no systemd-remount-fs.service: deploy/remount-fs-videoloop.conf would have no effect (check how the base image remounts / now)"
+[ -f "$MNT/etc/rpi/swap.conf" ] || die "the base image has no /etc/rpi/swap.conf, so rpi-swap is not installed: deploy/swap-videoloop.conf would have no effect (check how the base image sets up swap now)"
 
 # ----- Make the chroot usable for apt -----
 # resolv.conf is usually a symlink in the image; move it aside (mv keeps the symlink) and restore it later.
@@ -444,6 +447,11 @@ install -m 0644 "$REPO/deploy/videoloop.service" "$MNT/etc/systemd/system/videol
 # With the overlay a persistent journal would live in RAM anyway: keep it in RAM on purpose, capped.
 install -d -m 0755 "$MNT/etc/systemd/journald.conf.d"
 install -m 0644 "$REPO/deploy/journald-videoloop.conf" "$MNT/etc/systemd/journald.conf.d/videoloop.conf"
+# With the overlay, systemd-remount-fs (and the swap units that need it) would fail without the first file; the
+# second keeps swap in compressed RAM, because a swap file would land in the overlay's RAM layer.
+install -d -m 0755 "$MNT/etc/systemd/system/systemd-remount-fs.service.d" "$MNT/etc/rpi/swap.conf.d"
+install -m 0644 "$REPO/deploy/remount-fs-videoloop.conf" "$MNT/etc/systemd/system/systemd-remount-fs.service.d/videoloop.conf"
+install -m 0644 "$REPO/deploy/swap-videoloop.conf" "$MNT/etc/rpi/swap.conf.d/50-videoloop.conf"
 # Records once, on the second boot, whether the overlay really came up (videoloop/boot2-status.txt). Enabled by
 # firstboot.sh just before it switches the overlay on.
 install -m 0755 "$REPO/deploy/boot-status.sh" "$MNT/opt/videoloop/boot-status.sh"
@@ -493,6 +501,8 @@ firstboot-sha256: $(sha256sum "$REPO/deploy/firstboot.sh" | cut -d' ' -f1)
 videoloop-service-sha256: $(sha256sum "$REPO/deploy/videoloop.service" | cut -d' ' -f1)
 asound-conf-sha256: $(sha256sum "$REPO/deploy/asound.conf" | cut -d' ' -f1)
 journald-conf-sha256: $(sha256sum "$REPO/deploy/journald-videoloop.conf" | cut -d' ' -f1)
+remount-fs-conf-sha256: $(sha256sum "$REPO/deploy/remount-fs-videoloop.conf" | cut -d' ' -f1)
+swap-conf-sha256: $(sha256sum "$REPO/deploy/swap-videoloop.conf" | cut -d' ' -f1)
 boot-status-sha256: $(sha256sum "$REPO/deploy/boot-status.sh" | cut -d' ' -f1)
 boot-status-service-sha256: $(sha256sum "$REPO/deploy/videoloop-boot-status.service" | cut -d' ' -f1)
 fan-selftest-sha256: $(sha256sum "$REPO/deploy/fan-selftest.sh" | cut -d' ' -f1)
