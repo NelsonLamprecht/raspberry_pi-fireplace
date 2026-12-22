@@ -130,6 +130,7 @@ Settings are in `/opt/videoloop/appsettings.json`, in the `Player` section. Afte
 | Another clip | `VideoPath`. |
 | Restart behaviour | `HealthCheckSeconds`, `MaxMissedChecks`, `RestartDelaySeconds`, `MaxRestartDelaySeconds` and the others are explained in `src/VideoLoop.Host/PlayerOptions.cs`. |
 | Event log | `EventsLogPath` (default `/boot/firmware/videoloop/events.log`; empty switches it off) and `EventsLogMaxBytes` (default 262144, 256 KB). See [The event log](#the-event-log-player-restarts-after-a-power-cut). |
+| Diagnostics log | `DiagnosticsLogPath` (default `/boot/firmware/videoloop/diagnostics.log`; empty switches it off), `DiagnosticsLogMaxBytes` (default 262144, 256 KB) and `DiagnosticsIntervalSeconds` (default 300, at least 10). See [The diagnostics log](#the-diagnostics-log-gpu-decoding-and-dropped-frames). |
 | Stop it, to get a console | `sudo systemctl stop videoloop` over SSH. |
 | Turn it off for good | `sudo systemctl disable --now videoloop` |
 
@@ -152,6 +153,7 @@ This setup was assembled to the documentation but **has not been run on real Pi 
 - **Is the fan working?** It runs for 5 s at every boot, just before the video starts. `journalctl -u videoloop-fan-selftest -b` shows what the test did (`no gpio-fan, skipping` = no fan overlay in `config.txt`). The service is part of the image, so a card needs an image release that includes it.
 - **Changes disappear after a restart (card written with the imager):** the image switches on a read-only overlay after first boot, so writes go to RAM. Switch it off with `sudo raspi-config nonint disable_overlayfs` and restart before changing anything; see [Read-only overlay](IMAGER.md#read-only-overlay).
 - **Black screen:** `journalctl -u videoloop -b` shows the host's messages (it logs every start, restart and the reason) and mpv's. Make sure `/boot/firmware/config.txt` has `dtoverlay=vc4-kms-v3d` (the default) and not `vc4-fkms-v3d`.
+- **Is it decoding on the GPU? Is it smooth?** Read the last lines of `videoloop/diagnostics.log` on the boot partition, on a PC or with `tail /boot/firmware/videoloop/diagnostics.log`. `decode=hardware` means the Pi's video chip decodes the clip, `decode=cpu` means software. A `(+0)` or close to it after `dropped=` on every line means it plays smoothly. See [The diagnostics log](#the-diagnostics-log-gpu-decoding-and-dropped-frames).
 - **"No such hwdec" or video choppy:** try `mpv --hwdec=help` and `mpv --vo=help` on the Pi to see what your mpv supports. As a test, run mpv by hand over SSH after `sudo systemctl stop videoloop`: `sudo -u videoloop mpv --vo=drm --fullscreen --loop-file=inf /opt/videoloop/video.mkv`. You can set `HardwareDecoding` to `no` in `appsettings.json` to compare. If it only stutters, prepare a lighter clip with `--size 1280x720`.
 - **No sound:** `aplay -l` should list `vc4hdmi0` and `vc4hdmi1`. Test with `speaker-test -c2 -D default`. Check the TV input and that the clip has an audio track: `ffprobe video.mkv`.
 - **What happened before the power was pulled?** The journal is kept in RAM (see below), so it starts empty at every boot. Read `videoloop/events.log` on the boot partition instead, on a PC or with `cat /boot/firmware/videoloop/events.log`; see [The event log](#the-event-log-player-restarts-after-a-power-cut).
@@ -176,5 +178,34 @@ On a card written with the imager the system journal lives in RAM (`/etc/systemd
 - When the file reaches 256 KB (`EventsLogMaxBytes`; several thousand lines) it becomes `events.log.1`, replacing the older one, and a new `events.log` starts.
 - The player runs as the unprivileged `videoloop` user, which cannot write to the boot partition, so systemd opens exactly these two files for it (`OpenFile=` in `videoloop.service`; `firstboot.sh` creates them). With a different `EventsLogPath`, the `videoloop` user must be able to write there.
 - Writing never affects playback: a failure is logged once in the journal and otherwise ignored. A Pi set up by hand with `install.sh` has no `/boot/firmware/videoloop` folder, so there the event log stays off after that one warning.
-- The boot partition is FAT and stays writable, so a power cut in the instant a line is being written can, rarely, damage that partition; one short write per player event keeps the chance small. Set `EventsLogPath` to `""` to write nothing to the card at all.
+- The boot partition is FAT and stays writable, so a power cut in the instant a line is being written can, rarely, damage that partition. This log writes only one short line per player event; the [diagnostics log](#the-diagnostics-log-gpu-decoding-and-dropped-frames) writes every 5 minutes, so it carries more of that risk. Set both `EventsLogPath` and `DiagnosticsLogPath` to `""` to have the player write nothing to the card at all.
+
+### The diagnostics log: GPU decoding and dropped frames
+
+About 1 minute after the player starts, and then every 5 minutes (`DiagnosticsIntervalSeconds`), the host appends one line to `videoloop/diagnostics.log` on the boot partition:
+
+```
+2026-12-22T18:09:12Z boot=3f2c9a1e up=338s playback decode=hardware hwdec=v4l2m2m-copy codec=h264 size=1920x1080 fps=60 display=60Hz dropped=12(+3) decoder-dropped=0(+0) delayed=4(+1) cpu=61.2C arm=1500MHz max=1500MHz throttled=0x0 fan=on
+```
+
+The date, `boot=` and `up=` are the same as in the event log. The rest:
+
+| Field | Meaning |
+| --- | --- |
+| `decode`, `hwdec` | `decode=hardware`: the Pi's video chip decodes the clip. `decode=cpu`: software decoding (`hwdec=no`). `-copy` in `hwdec` means finished frames are copied to memory before being shown. |
+| `codec`, `size`, `fps`, `display` | The clip's codec, picture size and frame rate, and the screen's refresh rate. |
+| `dropped` | Frames mpv's video output dropped. |
+| `decoder-dropped` | Frames the decoder dropped. |
+| `delayed` | Frames shown late. |
+| `cpu` | Processor temperature in °C. |
+| `arm`, `max` | The processor clock now, and the highest clock allowed: 1500 with `arm_boost=0`, 1800 with boost on a Pi 4 that supports it. |
+| `throttled` | `0x0`: no throttling or low voltage since boot. Otherwise a sum of the bits below. |
+| `fan` | `on`, `off`, or `none` (no `gpio-fan` overlay). |
+
+- The three frame counts give the total since mpv started, then in brackets the change since the previous line. mpv's own counters restart at every loop, so the host checks them every 5 seconds and adds them up. A steady `(+0)`, or close to it, means smooth playback.
+- `throttled` bits: `0x1` low voltage now, `0x2` clock capped now, `0x4` throttled now, `0x8` soft temperature limit now. The same bits shifted by 16 (`0x10000`, `0x20000`, `0x40000`, `0x80000`) mean it has happened since boot.
+- `?` means a value could not be read. `mpv=not-answering` replaces the mpv values if the player did not answer.
+- Past 256 KB (`DiagnosticsLogMaxBytes`) the file becomes `diagnostics.log.1`, replacing the older one, so the two never take more than about 512 KB. At roughly 240 bytes a line and 288 lines a day, one file holds about 3 days, so the last 3 to 6 days of playing are kept. A shorter interval keeps less.
+- It writes far more often than the event log, so a power cut is more likely to land on a write and, rarely, damage the FAT boot partition. Set `DiagnosticsLogPath` to `""` to switch it off, or raise `DiagnosticsIntervalSeconds`.
+- A card needs an image release that includes this version of the player.
 
