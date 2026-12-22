@@ -53,7 +53,7 @@ public class BootOptionsTests : IDisposable
         Assert.Equal(firstCmdline, Cmdline);
         Assert.Equal(1, Count(third, "disable_splash=1"));
         Assert.Equal(1, Count(third, "dtoverlay=disable-bt"));
-        Assert.StartsWith("[all]\ndtparam=audio=on\n\n" + BootOptionsBlock + "\n# videoloop: shutdown button\n", third);
+        Assert.StartsWith("[all]\ndtparam=audio=on\n\n" + AutoDetectTests.AutoDetectBlock + "\n" + BootOptionsBlock + "\n# videoloop: shutdown button\n", third);
         Assert.Single(Cmdline.Split(' '), option => option.Trim() == "quiet");
     }
 
@@ -69,7 +69,7 @@ public class BootOptionsTests : IDisposable
 
         var config = Prepare(new ImagerSettings { ShutdownButton = false, FanControl = false });
 
-        Assert.Equal("[all]\ndtparam=audio=on\n\n" + BootOptionsBlock, config);
+        Assert.Equal("[all]\ndtparam=audio=on\n\n" + AutoDetectTests.AutoDetectBlock + "\n" + BootOptionsBlock, config);
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public class BootOptionsTests : IDisposable
         Prepare(new ImagerSettings());
         var config = Prepare(new ImagerSettings { QuietBoot = false, DisableBluetooth = false, ShutdownButton = false, FanControl = false });
 
-        Assert.Equal("[all]\n", config);
+        Assert.Equal("[all]\n\n" + AutoDetectTests.AutoDetectBlock, config);
     }
 
     [Fact]
@@ -90,7 +90,7 @@ public class BootOptionsTests : IDisposable
 
         var config = Prepare(new ImagerSettings { QuietBoot = false, ShutdownButton = false, FanControl = false });
 
-        Assert.Equal("[all]\n\n# videoloop: boot options\n[all]\ndtoverlay=disable-bt\n# videoloop: end boot options\n", config);
+        Assert.Equal("[all]\n\n" + AutoDetectTests.AutoDetectBlock + "\n# videoloop: boot options\n[all]\ndtoverlay=disable-bt\n# videoloop: end boot options\n", config);
     }
 
     [Fact]
@@ -101,6 +101,6 @@ public class BootOptionsTests : IDisposable
         Prepare(new ImagerSettings());
         var config = Prepare(new ImagerSettings { QuietBoot = false, DisableBluetooth = false, ShutdownButton = false, FanControl = false });
 
-        Assert.Equal("[pi4]\ndtoverlay=disable-bt\n[all]\ndisable_splash=1\n", config);
+        Assert.Equal("[pi4]\ndtoverlay=disable-bt\n[all]\ndisable_splash=1\n\n" + AutoDetectTests.AutoDetectBlock, config);
     }
 }

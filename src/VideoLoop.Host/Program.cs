@@ -22,4 +22,7 @@ builder.Services.AddSingleton<EventLog>();
 builder.Services.AddHostedService<StartupReport>();
 builder.Services.AddHostedService<MpvSupervisor>();
 
+// Decoder, dropped frames, temperature and clock, a line every few minutes on the boot partition.
+builder.Services.AddHostedService<DiagnosticsReporter>();
+
 await builder.Build().RunAsync();
