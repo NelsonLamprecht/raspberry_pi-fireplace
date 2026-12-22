@@ -14,21 +14,17 @@ public class DiagnosticsFormatTests
 
     private const string PiText = "cpu=61.2C arm=1500MHz max=1500MHz throttled=0x0 fan=on";
 
-    /// <summary>One reading 300 s into the host's life by default, 1000 s into a long video.</summary>
-    private static CounterSample Counters(long? dropped, long? delayed = 0, long? pid = 812, double? position = 1000, double readAt = 300)
-    {
-        return new CounterSample(pid, position, readAt, dropped, 0, delayed);
-    }
+    private static readonly FrameTotals Frames = new(new FrameCount(12, 3), new FrameCount(0, 0), new FrameCount(4, 1));
 
-    private static MpvValues Mpv(CounterSample counters, string? hwdec = "v4l2m2m-copy", string? codec = "h264")
+    private static MpvValues Mpv(string? hwdec = "v4l2m2m-copy", string? codec = "h264")
     {
-        return new MpvValues(hwdec, codec, 1920, 1080, 60.000004, 59.94, counters);
+        return new MpvValues(hwdec, codec, 1920, 1080, 60.000004, 59.94);
     }
 
     [Fact]
     public void HardwareDecodingWithTheChangeSinceThePreviousLine()
     {
-        var text = FormatDetails(Mpv(Counters(12, 4)), Counters(9, 3, position: 700, readAt: 0), Pi);
+        var text = FormatDetails(Mpv(), Frames, Pi);
 
         Assert.Equal("decode=hardware hwdec=v4l2m2m-copy codec=h264 size=1920x1080 fps=60 display=59.94Hz dropped=12(+3) decoder-dropped=0(+0) delayed=4(+1) " + PiText, text);
     }
@@ -36,69 +32,140 @@ public class DiagnosticsFormatTests
     [Fact]
     public void NoHardwareDecoderMeansTheCpu()
     {
-        Assert.StartsWith("decode=cpu hwdec=no codec=h264 ", FormatDetails(Mpv(Counters(0), hwdec: "no"), null, Pi));
+        Assert.StartsWith("decode=cpu hwdec=no codec=h264 ", FormatDetails(Mpv(hwdec: "no"), Frames, Pi));
     }
 
     [Fact]
     public void UnknownValuesAreQuestionMarks()
     {
-        var mpv = new MpvValues(null, null, null, 1080, null, null, new CounterSample(null, null, 0, null, null, null));
+        var mpv = new MpvValues(null, null, null, 1080, null, null);
 
         Assert.Equal(
             "decode=? hwdec=? codec=? size=? fps=? display=? dropped=? decoder-dropped=? delayed=? cpu=? arm=? max=? throttled=? fan=?",
-            FormatDetails(mpv, null, new PiValues(null, null, null, null, null)));
+            FormatDetails(mpv, new FrameTotals(null, null, null), new PiValues(null, null, null, null, null)));
     }
 
     [Fact]
     public void WhitespaceInAValueCannotBreakTheLine()
     {
-        Assert.Contains(" codec=a_b_c ", FormatDetails(Mpv(Counters(0), codec: "a b\nc"), null, Pi));
+        Assert.Contains(" codec=a_b_c ", FormatDetails(Mpv(codec: "a b\nc"), Frames, Pi));
     }
 
     [Fact]
     public void AnMpvThatDoesNotAnswerLeavesThePisValues()
     {
-        Assert.Equal("mpv=not-answering " + PiText, FormatDetails(null, null, Pi));
+        Assert.Equal("mpv=not-answering " + PiText, FormatWithoutMpv(Pi));
+    }
+}
+
+public class FrameCountersTests
+{
+    private readonly FrameCounters counters = new();
+
+    /// <summary>A reading <paramref name="at"/> seconds after the first mpv started; without a loop the position is the same.</summary>
+    private void Add(double at, long? dropped, double? position, long? pid = 812, long? delayed = 0)
+    {
+        counters.Add(new CounterSample(pid, position, at, dropped, 0, delayed));
+    }
+
+    private void AssertDropped(long total, long change)
+    {
+        Assert.Equal(new FrameCount(total, change), counters.TakeLine().Dropped);
     }
 
     [Fact]
-    public void TheFirstLineCountsFromZero()
+    public void SeveralReadingsBetweenLinesAddUp()
     {
-        Assert.Contains(" dropped=12(+12) ", FormatDetails(Mpv(Counters(12)), null, Pi));
+        Add(5, 2, position: 5);
+        Add(10, 2, position: 10);
+        Add(15, 7, position: 15);
+        AssertDropped(7, 7);
+
+        Add(20, 8, position: 20);
+        Add(25, 10, position: 25);
+        AssertDropped(10, 3);
+
+        Add(30, 10, position: 30);
+        AssertDropped(10, 0);
     }
 
     [Fact]
-    public void AnotherMpvProcessCountsFromZero()
+    public void DropsBeforeAndAfterALoopKeepAddingUp()
     {
-        var text = FormatDetails(Mpv(Counters(12, pid: 900)), Counters(9, position: 700, readAt: 0), Pi);
+        // A 12 s video.
+        Add(5, 4, position: 5);
+        Add(10, 9, position: 10);
+        AssertDropped(9, 9);
 
-        Assert.Contains(" dropped=12(+12) ", text);
+        // Looped, once with a lower count and once with a higher one.
+        Add(15, 3, position: 3);
+        Add(20, 8, position: 8);
+        Add(25, 11, position: 1);
+        AssertDropped(28, 19);
     }
 
     [Fact]
-    public void ALoopedVideoCountsFromZero()
+    public void AnotherMpvProcessResetsTheTotals()
     {
-        // 300 s passed but the video is only 200 s in: it went back to the start, where mpv resets its counters.
-        var text = FormatDetails(Mpv(Counters(12, position: 200)), Counters(9, position: 700, readAt: 0), Pi);
+        Add(5, 9, position: 5);
+        AssertDropped(9, 9);
 
-        Assert.Contains(" dropped=12(+12) ", text);
+        Add(10, 20, position: 10);
+        Add(25, 2, position: null, pid: 900);
+        Add(30, 12, position: 30, pid: 900);
+        AssertDropped(12, 12);
     }
 
     [Fact]
-    public void ACounterThatWentDownCountsFromZero()
+    public void ACounterThatWentDownStartedOver()
     {
-        var text = FormatDetails(Mpv(Counters(2, pid: null, position: null)), Counters(9, readAt: 0), Pi);
+        Add(5, 9, position: 100, delayed: 1);
+        Add(10, 2, position: 105, delayed: 3);
 
-        Assert.Contains(" dropped=2(+2) ", text);
+        var line = counters.TakeLine();
+        Assert.Equal(new FrameCount(11, 11), line.Dropped);
+        Assert.Equal(new FrameCount(3, 3), line.Delayed);
     }
 
     [Fact]
-    public void ACounterMissingFromOneLineIsComparedWithTheLastKnownValue()
+    public void AMissingCounterIsCaughtUpByTheNextReading()
     {
-        var first = Remember(Counters(9, position: 400, readAt: 0), null);
-        var second = Remember(Counters(null, position: 700, readAt: 300), first);
+        Add(5, 9, position: 5);
+        Add(10, null, position: 10, pid: null);
+        AssertDropped(9, 9);
 
-        Assert.Contains(" dropped=12(+3) ", FormatDetails(Mpv(Counters(12, readAt: 600)), second, Pi));
+        Add(15, 12, position: 15);
+        AssertDropped(12, 3);
+    }
+
+    [Fact]
+    public void ACounterMissingRightAfterALoopIsCountedOnce()
+    {
+        Add(10, 9, position: 10);
+        Add(15, null, position: 3);
+        Add(20, 11, position: 8);
+        AssertDropped(20, 20);
+    }
+
+    [Fact]
+    public void ALoopWhileThePositionIsMissingIsCountedOnce()
+    {
+        Add(10, 9, position: 10);
+        Add(15, 10, position: null);
+        Add(20, 12, position: 8);
+        AssertDropped(21, 21);
+    }
+
+    [Fact]
+    public void ACounterNotReadSinceThePreviousLineIsUnknown()
+    {
+        Assert.Null(counters.TakeLine().Dropped);
+
+        Add(5, 9, position: 5);
+        AssertDropped(9, 9);
+        Add(10, null, position: 10);
+
+        Assert.Null(counters.TakeLine().Dropped);
     }
 }
 
@@ -271,6 +338,9 @@ public class DiagnosticsReporterTests : IDisposable
 
         await reporter.WriteLineAsync(CancellationToken.None);
         mpv.Properties["frame-drop-count"] = "15";
+        await reporter.PollAsync(CancellationToken.None);
+        Assert.Single(File.ReadAllLines(LogPath));   // a poll writes nothing
+        mpv.Properties["frame-drop-count"] = "17";
         await reporter.WriteLineAsync(CancellationToken.None);
 
         // display-fps is not among the fake's properties, so mpv answers "property unavailable".
@@ -279,7 +349,7 @@ public class DiagnosticsReporterTests : IDisposable
         var lines = File.ReadAllLines(LogPath);
         Assert.Equal(2, lines.Length);
         Assert.EndsWith(start + "dropped=12(+12)" + string.Format(end, 1, 4), lines[0]);
-        Assert.EndsWith(start + "dropped=15(+3)" + string.Format(end, 0, 0), lines[1]);
+        Assert.EndsWith(start + "dropped=17(+5)" + string.Format(end, 0, 0), lines[1]);
     }
 
     [Fact]

@@ -15,6 +15,7 @@ namespace VideoLoop.Host;
 ///       decoder-dropped=0(+0) delayed=4(+1) cpu=61.2C arm=1500MHz max=1500MHz throttled=0x0 fan=on
 ///
 /// A value that cannot be read is written as "?". Nothing here may disturb playback, so every failure stays here.
+/// Between lines it only reads mpv's frame counters, for <see cref="FrameCounters"/> to add up.
 /// </summary>
 internal sealed class DiagnosticsReporter : BackgroundService
 {
@@ -28,6 +29,12 @@ internal sealed class DiagnosticsReporter : BackgroundService
 
     /// <summary>The first line comes after a minute: playback has settled, and a short test run still gets one.</summary>
     private static readonly TimeSpan FirstLineDelay = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// How often mpv's frame counters are read between lines: often enough to miss little before a loop, and cheap
+    /// (a few questions over a local socket, nothing written).
+    /// </summary>
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
 
     /// <summary>vcgencmd normally answers within milliseconds.</summary>
     private static readonly TimeSpan VcgencmdTimeout = TimeSpan.FromSeconds(2);
@@ -43,8 +50,7 @@ internal sealed class DiagnosticsReporter : BackgroundService
     /// <summary>Runs since this object was made; only differences between two readings are used.</summary>
     private readonly Stopwatch _clock = Stopwatch.StartNew();
 
-    /// <summary>mpv's counters at the previous line, or null before the first one.</summary>
-    private CounterSample? _previous;
+    private readonly FrameCounters _counters = new();
 
     public DiagnosticsReporter(ILogger<DiagnosticsReporter> log, IOptions<PlayerOptions> options)
         : this(log, options.Value, new EventLog(log, options.Value.DiagnosticsLogPath, options.Value.DiagnosticsLogMaxBytes, "diagnostics log", CurrentFdName, OldFdName))
@@ -62,13 +68,7 @@ internal sealed class DiagnosticsReporter : BackgroundService
     }
 
     /// <summary>What mpv says about the video. Null = not available.</summary>
-    internal sealed record MpvValues(string? Hwdec, string? Codec, double? Width, double? Height, double? Fps, double? DisplayFps, CounterSample Counters);
-
-    /// <summary>
-    /// mpv's frame counters, with what is needed to tell whether they started over since: the process, the position
-    /// in the video, and when it was read (both in seconds).
-    /// </summary>
-    internal sealed record CounterSample(long? Pid, double? Position, double ReadAt, long? Dropped, long? DecoderDropped, long? Delayed);
+    internal sealed record MpvValues(string? Hwdec, string? Codec, double? Width, double? Height, double? Fps, double? DisplayFps);
 
     /// <summary>What the Pi says about itself, ready to print except for the numbers. Null = not available.</summary>
     internal sealed record PiValues(double? CpuCelsius, double? ArmMhz, double? MaxMhz, string? Throttled, string? Fan);
@@ -81,14 +81,22 @@ internal sealed class DiagnosticsReporter : BackgroundService
         }
 
         var interval = TimeSpan.FromSeconds(_o.DiagnosticsIntervalSeconds);
-        var wait = interval < FirstLineDelay ? interval : FirstLineDelay;
+        var nextLine = _clock.Elapsed + (interval < FirstLineDelay ? interval : FirstLineDelay);
         var warned = false;
         while (!stop.IsCancellationRequested)
         {
             try
             {
-                await Task.Delay(wait, stop);
-                wait = interval;
+                var untilLine = nextLine - _clock.Elapsed;
+                if (untilLine > PollInterval)
+                {
+                    await Task.Delay(PollInterval, stop);
+                    await PollAsync(stop);
+                    continue;
+                }
+
+                await Task.Delay(untilLine > TimeSpan.Zero ? untilLine : TimeSpan.Zero, stop);
+                nextLine = _clock.Elapsed + interval;
                 await WriteLineAsync(stop);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
@@ -107,83 +115,53 @@ internal sealed class DiagnosticsReporter : BackgroundService
         }
     }
 
+    /// <summary>Between lines: only adds up the frame counters. An mpv that does not answer is ignored.</summary>
+    internal async Task PollAsync(CancellationToken stop)
+    {
+        await AddCountersAsync(NewQuestions(), stop);
+    }
+
     /// <summary>Collects all values and appends one line.</summary>
     internal async Task WriteLineAsync(CancellationToken stop)
     {
-        var mpv = await ReadMpvAsync(stop);
+        var questions = NewQuestions();
+        var answering = await AddCountersAsync(questions, stop);
+        var mpv = answering ? await ReadMpvAsync(questions, stop) : null;
         var pi = await ReadPiAsync(stop);
-        _file.Write("playback", FormatDetails(mpv, _previous, pi));
-        if (mpv is not null)
-        {
-            _previous = Remember(mpv.Counters, _previous);
-        }
+
+        // Without mpv the line has no counts, so the next one that does also covers this one's time.
+        _file.Write("playback", mpv is null ? FormatWithoutMpv(pi) : FormatDetails(mpv, _counters.TakeLine(), pi));
     }
 
     // ---------------------------------------------------------------- formatting
 
-    /// <summary>The line after "playback". <paramref name="mpv"/> is null when mpv does not answer.</summary>
-    internal static string FormatDetails(MpvValues? mpv, CounterSample? previous, PiValues pi)
+    /// <summary>The line after "playback".</summary>
+    internal static string FormatDetails(MpvValues mpv, FrameTotals frames, PiValues pi)
     {
-        var piText = $"cpu={Number(pi.CpuCelsius, "0.0", "C")} arm={Number(pi.ArmMhz, "0", "MHz")} max={Number(pi.MaxMhz, "0", "MHz")}"
-            + $" throttled={Text(pi.Throttled)} fan={Text(pi.Fan)}";
-        if (mpv is null)
-        {
-            return "mpv=not-answering " + piText;
-        }
-
         // mpv names the hardware decoder in use, or says "no" when the CPU decodes.
         var decode = string.IsNullOrWhiteSpace(mpv.Hwdec) ? Unknown : mpv.Hwdec == "no" ? "cpu" : "hardware";
         var size = mpv.Width is null || mpv.Height is null ? Unknown : $"{Number(mpv.Width, "0")}x{Number(mpv.Height, "0")}";
-        var now = mpv.Counters;
-        var before = StartedOver(now, previous) ? null : previous;
         return $"decode={decode} hwdec={Text(mpv.Hwdec)} codec={Text(mpv.Codec)} size={size}"
             + $" fps={Number(mpv.Fps, "0.##")} display={Number(mpv.DisplayFps, "0.##", "Hz")}"
-            + $" dropped={Counter(now.Dropped, before?.Dropped)} decoder-dropped={Counter(now.DecoderDropped, before?.DecoderDropped)}"
-            + $" delayed={Counter(now.Delayed, before?.Delayed)} {piText}";
+            + $" dropped={Count(frames.Dropped)} decoder-dropped={Count(frames.DecoderDropped)} delayed={Count(frames.Delayed)} {FormatPi(pi)}";
     }
 
-    /// <summary>
-    /// True when mpv's counters began at 0 again since the previous line: another mpv process, or the video looped
-    /// (mpv resets them each time it jumps back to the start). It looped if the position is less than the time that
-    /// has passed since the previous line.
-    /// </summary>
-    internal static bool StartedOver(CounterSample now, CounterSample? previous)
+    /// <summary>The same when mpv does not answer.</summary>
+    internal static string FormatWithoutMpv(PiValues pi)
     {
-        if (previous is null)
-        {
-            return true;
-        }
-
-        var otherProcess = now.Pid is not null && previous.Pid is not null && now.Pid != previous.Pid;
-        return otherProcess || now.Position < now.ReadAt - previous.ReadAt;
+        return "mpv=not-answering " + FormatPi(pi);
     }
 
-    /// <summary>
-    /// What the next line compares with: this reading, with counters that could not be read this time taken from
-    /// the one before, unless they started over.
-    /// </summary>
-    internal static CounterSample Remember(CounterSample now, CounterSample? previous)
+    private static string FormatPi(PiValues pi)
     {
-        var before = StartedOver(now, previous) ? null : previous;
-        return now with
-        {
-            Pid = now.Pid ?? before?.Pid,
-            Dropped = now.Dropped ?? before?.Dropped,
-            DecoderDropped = now.DecoderDropped ?? before?.DecoderDropped,
-            Delayed = now.Delayed ?? before?.Delayed,
-        };
+        return $"cpu={Number(pi.CpuCelsius, "0.0", "C")} arm={Number(pi.ArmMhz, "0", "MHz")} max={Number(pi.MaxMhz, "0", "MHz")}"
+            + $" throttled={Text(pi.Throttled)} fan={Text(pi.Fan)}";
     }
 
-    /// <summary>"12(+3)": the counter and its change. A counter that went down also started over.</summary>
-    private static string Counter(long? now, long? before)
+    /// <summary>"12(+3)": the total and its change since the previous line.</summary>
+    private static string Count(FrameCount? count)
     {
-        if (now is null)
-        {
-            return Unknown;
-        }
-
-        var change = before is null || before > now ? now : now - before;
-        return string.Create(CultureInfo.InvariantCulture, $"{now}(+{change})");
+        return count is { } c ? string.Create(CultureInfo.InvariantCulture, $"{c.Total}(+{c.Change})") : Unknown;
     }
 
     private static string Number(double? value, string format, string unit = "")
@@ -199,23 +177,30 @@ internal sealed class DiagnosticsReporter : BackgroundService
 
     // ---------------------------------------------------------------- mpv
 
-    /// <summary>Asks mpv for its values. Null when it does not answer at all.</summary>
-    private async Task<MpvValues?> ReadMpvAsync(CancellationToken stop)
+    private MpvQuestions NewQuestions()
     {
-        var timeout = TimeSpan.FromSeconds(_o.ReplyTimeoutSeconds);
-        var answering = true;
+        return new MpvQuestions(_o.SocketPath, TimeSpan.FromSeconds(_o.ReplyTimeoutSeconds));
+    }
 
-        // After the first question without an answer the rest are skipped, so a stuck mpv costs one timeout, not ten.
-        async Task<JsonElement?> Ask(string property)
+    /// <summary>
+    /// The questions for one poll or line. After the first one without an answer the rest are skipped, so a stuck mpv
+    /// costs one timeout, not ten.
+    /// </summary>
+    private sealed class MpvQuestions(string socketPath, TimeSpan timeout)
+    {
+        public bool Answering { get; private set; } = true;
+
+        /// <summary>The property's value, or null when it is not available.</summary>
+        public async Task<JsonElement?> AskAsync(string property, CancellationToken stop)
         {
-            if (!answering)
+            if (!Answering)
             {
                 return null;
             }
 
             try
             {
-                return await MpvIpc.GetPropertyAsync(_o.SocketPath, property, timeout, stop);
+                return await MpvIpc.GetPropertyAsync(socketPath, property, timeout, stop);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
@@ -228,32 +213,42 @@ internal sealed class DiagnosticsReporter : BackgroundService
             }
             catch (Exception)
             {
-                answering = false;
+                Answering = false;
                 return null;
             }
         }
+    }
 
-        var pid = AsNumber(await Ask("pid"));
-        if (!answering)
+    /// <summary>Reads the frame counters and adds them up. False when mpv does not answer at all.</summary>
+    private async Task<bool> AddCountersAsync(MpvQuestions mpv, CancellationToken stop)
+    {
+        var pid = AsNumber(await mpv.AskAsync("pid", stop));
+        if (!mpv.Answering)
         {
-            return null;
+            return false;
         }
 
-        // The counters and the position together, so that they belong to the same moment.
-        var dropped = AsNumber(await Ask("frame-drop-count"));
-        var decoderDropped = AsNumber(await Ask("decoder-frame-drop-count"));
-        var delayed = AsNumber(await Ask("vo-delayed-frame-count"));
-        var position = AsNumber(await Ask("time-pos"));
-        var counters = new CounterSample((long?)pid, position, _clock.Elapsed.TotalSeconds, (long?)dropped, (long?)decoderDropped, (long?)delayed);
+        // The position before the counters: if the video loops in between, the counters are seen to go down. The
+        // other way round, counts from before the loop would be added a second time.
+        var readAt = _clock.Elapsed.TotalSeconds;
+        var position = AsNumber(await mpv.AskAsync("time-pos", stop));
+        var dropped = AsNumber(await mpv.AskAsync("frame-drop-count", stop));
+        var decoderDropped = AsNumber(await mpv.AskAsync("decoder-frame-drop-count", stop));
+        var delayed = AsNumber(await mpv.AskAsync("vo-delayed-frame-count", stop));
+        _counters.Add(new CounterSample((long?)pid, position, readAt, (long?)dropped, (long?)decoderDropped, (long?)delayed));
+        return true;
+    }
 
+    /// <summary>What mpv says about the video.</summary>
+    private static async Task<MpvValues> ReadMpvAsync(MpvQuestions mpv, CancellationToken stop)
+    {
         return new MpvValues(
-            AsText(await Ask("hwdec-current")),
-            AsText(await Ask("video-format")),
-            AsNumber(await Ask("video-params/w")),
-            AsNumber(await Ask("video-params/h")),
-            AsNumber(await Ask("container-fps")),
-            AsNumber(await Ask("display-fps")),
-            counters);
+            AsText(await mpv.AskAsync("hwdec-current", stop)),
+            AsText(await mpv.AskAsync("video-format", stop)),
+            AsNumber(await mpv.AskAsync("video-params/w", stop)),
+            AsNumber(await mpv.AskAsync("video-params/h", stop)),
+            AsNumber(await mpv.AskAsync("container-fps", stop)),
+            AsNumber(await mpv.AskAsync("display-fps", stop)));
     }
 
     private static double? AsNumber(JsonElement? value)

@@ -216,8 +216,8 @@ internal sealed class EventLog : IDisposable
         var currentFd = FirstPassedFd + currentIndex;
         var oldFd = FirstPassedFd + oldIndex;
 
-        // The service file names fixed paths; use its files only for the path configured here, so pointing
-        // the path setting somewhere else really writes there. /proc/self/fd/N links to the file behind descriptor N.
+        // The service file names fixed paths; use its files only for the path configured here, so that
+        // pointing the setting somewhere else works. /proc/self/fd/N links to the file behind descriptor N.
         if (!SamePath(currentFd, path) || !SamePath(oldFd, OldPath(path)))
         {
             log.LogInformation("The files systemd opened are not the {Name} {Path}; writing it directly.", name, path);
