@@ -20,7 +20,7 @@ public sealed class ImagerArguments
           --fan-pin <gpio>       BCM GPIO pin of the fan, 2 to 27 (overrides FanGpioPin; default: 12, the
                                  NComputing RX420 case; the official Pi 4 case fan uses 14)
           --fan-temp <celsius>   temperature the fan switches on at, 40 to 85 (overrides FanOnTemperatureC;
-                                 default: 60)
+                                 default: 70; the fan switches off about 10 °C lower)
           --fan-self-test / --no-fan-self-test
                                  spin the fan for 5 s at every boot to show it works, or not (overrides
                                  FanSelfTest; default: on)

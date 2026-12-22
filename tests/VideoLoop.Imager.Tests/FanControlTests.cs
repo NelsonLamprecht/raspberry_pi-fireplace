@@ -33,15 +33,15 @@ public class FanControlTests : IDisposable
     }
 
     [Fact]
-    public void FanControlIsOnByDefaultWithTheCaseFanPinAndSixtyDegrees()
+    public void FanControlIsOnByDefaultWithTheCaseFanPinAndSeventyDegrees()
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\r\ndtparam=audio=on\r\n");
 
         var config = Prepare(new ImagerSettings());
 
-        // 12 = the NComputing RX420 case fan board's pin; 60000 = 60 °C in millidegrees.
+        // 12 = the NComputing RX420 case fan board's pin; 70000 = 70 °C in millidegrees.
         Assert.EndsWith(
-            "\n\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=60000\n# videoloop: end fan control\n",
+            "\n\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=70000\n# videoloop: end fan control\n",
             config);
         Assert.StartsWith("[all]\ndtparam=audio=on\n", config);
         Assert.DoesNotContain("\r", config);
@@ -52,9 +52,9 @@ public class FanControlTests : IDisposable
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
 
-        var config = Prepare(new ImagerSettings { FanGpioPin = 18, FanOnTemperatureC = 70 });
+        var config = Prepare(new ImagerSettings { FanGpioPin = 18, FanOnTemperatureC = 75 });
 
-        Assert.Contains("\ndtoverlay=gpio-fan,gpiopin=18,temp=70000\n", config);
+        Assert.Contains("\ndtoverlay=gpio-fan,gpiopin=18,temp=75000\n", config);
         Assert.Equal(1, Count(config, "gpio-fan"));
     }
 
@@ -106,7 +106,7 @@ public class FanControlTests : IDisposable
         var config = Prepare(new ImagerSettings());
 
         Assert.Equal(1, Count(config, "gpio-fan"));
-        Assert.Contains("\ndtoverlay=gpio-fan,gpiopin=12,temp=60000\n", config);
+        Assert.Contains("\ndtoverlay=gpio-fan,gpiopin=12,temp=70000\n", config);
         Assert.Contains("dtparam=audio=on\narm_boost=1\n", config);
     }
 
@@ -127,7 +127,7 @@ public class FanControlTests : IDisposable
 
         Assert.True((bool?)json[nameof(ImagerSettings.FanControl)]);
         Assert.Equal(18, (int?)json[nameof(ImagerSettings.FanGpioPin)]);
-        Assert.Equal(60, (int?)json[nameof(ImagerSettings.FanOnTemperatureC)]);
+        Assert.Equal(70, (int?)json[nameof(ImagerSettings.FanOnTemperatureC)]);
     }
 
     [Theory]

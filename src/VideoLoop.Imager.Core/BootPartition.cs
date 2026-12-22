@@ -225,7 +225,7 @@ public static class BootPartition
     /// </summary>
     internal static string FanBlock(ImagerSettings s)
     {
-        // The overlay takes the temperature in millidegrees Celsius (60 °C = 60000).
+        // The overlay takes the temperature in millidegrees Celsius (70 °C = 70000).
         var milliDegrees = s.FanOnTemperatureC * 1000;
         return $"{FanBlockStart}\n[all]\ndtoverlay={FanOverlay},gpiopin={s.FanGpioPin},temp={milliDegrees}\n{FanBlockEnd}\n";
     }
