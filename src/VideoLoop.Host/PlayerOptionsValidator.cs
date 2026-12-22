@@ -9,8 +9,14 @@ namespace VideoLoop.Host;
 /// </summary>
 internal sealed class PlayerOptionsValidator : IValidateOptions<PlayerOptions>
 {
-    /// <summary>4 KB: a few dozen event lines, the least that still makes the event log useful.</summary>
+    /// <summary>4 KB: a few dozen event lines (or a dozen diagnostics lines), the least that is still useful.</summary>
     public const long MinEventsLogBytes = 4096;
+
+    /// <summary>Asking more often than every 10 s would only wear the card.</summary>
+    public const double MinDiagnosticsIntervalSeconds = 10;
+
+    /// <summary>One day; also far below the 49 days at which Task.Delay refuses the wait.</summary>
+    public const double MaxDiagnosticsIntervalSeconds = 86400;
 
     public ValidateOptionsResult Validate(string? name, PlayerOptions o)
     {
@@ -66,6 +72,16 @@ internal sealed class PlayerOptionsValidator : IValidateOptions<PlayerOptions>
         if (o.EventsLogMaxBytes < MinEventsLogBytes)
         {
             problems.Add($"Player:EventsLogMaxBytes must be at least {MinEventsLogBytes} (it is {o.EventsLogMaxBytes}).");
+        }
+
+        if (o.DiagnosticsLogMaxBytes < MinEventsLogBytes)
+        {
+            problems.Add($"Player:DiagnosticsLogMaxBytes must be at least {MinEventsLogBytes} (it is {o.DiagnosticsLogMaxBytes}).");
+        }
+
+        if (!(o.DiagnosticsIntervalSeconds >= MinDiagnosticsIntervalSeconds && o.DiagnosticsIntervalSeconds <= MaxDiagnosticsIntervalSeconds))
+        {
+            problems.Add($"Player:DiagnosticsIntervalSeconds must be {MinDiagnosticsIntervalSeconds} to {MaxDiagnosticsIntervalSeconds} (it is {o.DiagnosticsIntervalSeconds}).");
         }
 
         return problems.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(problems);

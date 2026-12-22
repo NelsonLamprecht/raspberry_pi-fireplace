@@ -208,6 +208,8 @@ status "Starting the video loop..."
 # The player's power-cut-proof event log (EventsLogPath). systemd opens these files for the unprivileged player
 # (OpenFile= in videoloop.service), but OpenFile= does not create them, so create them here as root.
 touch "$HERE/events.log" "$HERE/events.log.1" || echo "WARNING: could not create $HERE/events.log; the player's event log is off."
+# The same for the playback diagnostics log (DiagnosticsLogPath).
+touch "$HERE/diagnostics.log" "$HERE/diagnostics.log.1" || echo "WARNING: could not create $HERE/diagnostics.log; the player's diagnostics log is off."
 
 # The video player owns the screen on tty1, so switch off the login prompt there. videoloop.service is in
 # the image but not enabled, so a card that never ran this setup does not start a player with no video.
