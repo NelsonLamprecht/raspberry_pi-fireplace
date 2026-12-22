@@ -80,7 +80,7 @@ public class ShutdownButtonTests : IDisposable
 
         var config = Prepare(new ImagerSettings { ShutdownButton = false, FanControl = false, QuietBoot = false, DisableBluetooth = false });
 
-        Assert.Equal("[all]\ndtoverlay=gpio-shutdown,gpio_pin=17\n", config);
+        Assert.Equal("[all]\ndtoverlay=gpio-shutdown,gpio_pin=17\n\n" + AutoDetectTests.AutoDetectBlock, config);
     }
 
     [Fact]
