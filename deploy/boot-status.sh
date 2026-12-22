@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run once by videoloop-boot-status.service on the boot after first-boot setup. Writes videoloop/boot2-status.txt
-# on the boot partition (overlay state, raspi-config's view, player state): the only way to confirm the overlay
-# from a PC, since the Pi usually has no network and nobody logs in.
+# on the boot partition (overlay state, raspi-config's view, player state, failed units, swap): the only way to
+# confirm the overlay from a PC, since the Pi usually has no network and nobody logs in.
 #
 #   bash /opt/videoloop/boot-status.sh [payload folder]      (default: /boot/firmware/videoloop)
 #
@@ -45,6 +45,12 @@ fi
   echo
   echo "===== systemctl is-active videoloop ====="
   systemctl is-active videoloop 2>&1 || true
+  echo
+  echo "===== systemctl --failed ====="
+  systemctl --failed --no-pager --plain 2>&1 || true
+  echo
+  echo "===== swapon --show ====="
+  swapon --show 2>&1 || true
 } > "$OUT.tmp" 2>&1 || true
 
 mv -f "$OUT.tmp" "$OUT" 2>/dev/null || true

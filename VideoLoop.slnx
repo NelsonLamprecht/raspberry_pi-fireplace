@@ -28,6 +28,8 @@
     <File Path="deploy/fan-selftest.sh" />
     <File Path="deploy/videoloop-fan-selftest.service" />
     <File Path="deploy/journald-videoloop.conf" />
+    <File Path="deploy/remount-fs-videoloop.conf" />
+    <File Path="deploy/swap-videoloop.conf" />
   </Folder>
   <Project Path="src/VideoLoop.Host/VideoLoop.Host.csproj" />
   <Project Path="src/VideoLoop.Prep/VideoLoop.Prep.csproj" />
