@@ -175,6 +175,9 @@ public static class BootPartition
             // quiet + loglevel=3: only errors on screen. logo.nologo: no raspberries. vt.global_cursor_default=0:
             // no blinking cursor before mpv takes the screen. consoleblank=0: never blank the screen.
             options.AddRange(["quiet", "loglevel=3", "logo.nologo", "vt.global_cursor_default=0", "consoleblank=0"]);
+            // splash: show the image's loading screen (Plymouth) until the video starts. cmdline.txt also has a serial
+            // console, for which Plymouth would fall back to plain text; plymouth.ignore-serial-consoles prevents that.
+            options.AddRange(["splash", "plymouth.ignore-serial-consoles"]);
         }
 
         // cmdline.txt must stay one line; an option already there (a card prepared twice) is not added again.
