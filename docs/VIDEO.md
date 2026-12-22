@@ -142,13 +142,13 @@ Not needed, and not tested here. If you want less text before the video appears,
 quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0
 ```
 
-and add `disable_splash=1` as a line in `/boot/firmware/config.txt`.
+and add `disable_splash=1` as a line in `/boot/firmware/config.txt`. The loading screen of a card written with the imager is part of its image; `install.sh` does not add it.
 
 ## 6. Troubleshooting
 
 This setup was assembled to the documentation but **has not been run on real Pi hardware yet**, so please treat the first boot as a test.
 
-- **Is first boot done?** The screen shows `[Video Loop]` progress lines. The green LED double-blinks (heartbeat) while setting up, blinks fast if first boot failed, and returns to normal (disk activity) when done. On later boots a `Video Loop first boot: OK` or `FAILED` line appears above the login prompt; on failure read `videoloop/firstboot-log.txt` on the card's boot partition from a PC.
+- **Is first boot done?** The screen shows "Setting up for the first time" with a progress bar, then "Loading" while the Pi restarts once, then the video (see [What the screen shows](IMAGER.md#what-the-screen-shows)); with `QuietBoot` off it shows `[Video Loop]` progress lines instead. The green LED double-blinks (heartbeat) while setting up, blinks fast if first boot failed, and returns to normal (disk activity) when done. On later boots a `Video Loop first boot: OK` or `FAILED` line appears above the login prompt; on failure read `videoloop/firstboot-log.txt` on the card's boot partition from a PC.
 - **Later status:** log in and run `journalctl -u videoloop -f` to follow the player's messages live.
 - **Is the fan working?** It runs for 5 s at every boot, just before the video starts. `journalctl -u videoloop-fan-selftest -b` shows what the test did (`no gpio-fan, skipping` = no fan overlay in `config.txt`). The service is part of the image, so a card needs an image release that includes it.
 - **Changes disappear after a restart (card written with the imager):** the image switches on a read-only overlay after first boot, so writes go to RAM. Switch it off with `sudo raspi-config nonint disable_overlayfs` and restart before changing anything; see [Read-only overlay](IMAGER.md#read-only-overlay).

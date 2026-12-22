@@ -1,0 +1,163 @@
+# The loading screen, from the start of the kernel until the player takes the screen (Plymouth "script" theme).
+# Installed by deploy/build-image.sh in /usr/share/plymouth/themes/videoloop and in the initramfs.
+#
+# It shows "Loading" with three pulsing dots. deploy/firstboot.sh changes that with "plymouth update --status=...":
+#   videoloop-setup       "Setting up for the first time" and "Please keep the power on"
+#   videoloop-copy:NN     the same with a progress bar at NN % (0 to 100)
+#   videoloop-restarting  back to "Loading"
+# The texts are pictures made by make-images.py; change them there.
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+# ----- Pictures -----
+# Drawn for 2160 and 1080 pixel high screens. Take the set that is at least as big as this screen and shrink it when
+# needed, so a picture is never enlarged into a blur (only on screens higher than 4K).
+if (Window.GetHeight() > 1080)
+  art_height = 2160;
+else
+  art_height = 1080;
+picture_scale = Window.GetHeight() / art_height;
+
+fun load_picture(name)
+{
+  local.picture = Image(name + "-" + art_height + ".png");
+  if (picture_scale != 1)
+    picture = picture.Scale(Math.Int(picture.GetWidth() * picture_scale), Math.Int(picture.GetHeight() * picture_scale));
+  return picture;
+}
+
+# ----- Layout -----
+# All distances are in pixels on a 1080-high screen, measured from the middle of the screen.
+layout_scale = Window.GetHeight() / 1080;
+centre_x = Window.GetX() + Window.GetWidth() / 2;
+centre_y = Window.GetY() + Window.GetHeight() / 2;
+
+TITLE_Y = -30;
+POWER_Y = 30;
+BAR_Y = 90;
+DOTS_Y_LOADING = 40;
+DOTS_Y_SETUP = 145;
+DOT_SPACING = 28;
+
+# Puts the middle of a sprite's picture at (x, y), rounded to whole pixels so it stays sharp.
+fun place(sprite, picture, x, y)
+{
+  sprite.SetX(Math.Int(centre_x + x * layout_scale - picture.GetWidth() / 2));
+  sprite.SetY(Math.Int(centre_y + y * layout_scale - picture.GetHeight() / 2));
+}
+
+fun add_centred(name, y)
+{
+  local.item;
+  item.picture = load_picture(name);
+  item.sprite = Sprite(item.picture);
+  place(item.sprite, item.picture, 0, y);
+  item.sprite.SetOpacity(0);
+  return item;
+}
+
+loading = add_centred("loading", TITLE_Y);
+setup = add_centred("setup", TITLE_Y);
+power = add_centred("power", POWER_Y);
+track = add_centred("bar-track", BAR_Y);
+
+# The filled part of the bar is two pieces cut from one full-width picture: its left side, and its rounded right end.
+fill_picture = load_picture("bar-fill");
+fill_end_width = Math.Int(fill_picture.GetHeight() / 2);
+fill_end_picture = fill_picture.Crop(fill_picture.GetWidth() - fill_end_width, 0, fill_end_width, fill_picture.GetHeight());
+fill_x = Math.Int(centre_x - fill_picture.GetWidth() / 2);
+fill_y = Math.Int(centre_y + BAR_Y * layout_scale - fill_picture.GetHeight() / 2);
+fill_sprite = Sprite();
+fill_sprite.SetPosition(fill_x, fill_y, 1); # 1: in front of the track
+fill_end_sprite = Sprite(fill_end_picture);
+fill_end_sprite.SetPosition(fill_x, fill_y, 1);
+fill_end_sprite.SetOpacity(0);
+
+dot_picture = load_picture("dot");
+for (i = 0; i < 3; i++)
+  dots[i] = Sprite(dot_picture);
+
+# ----- States -----
+fun show_loading()
+{
+  loading.sprite.SetOpacity(1);
+  setup.sprite.SetOpacity(0);
+  power.sprite.SetOpacity(0);
+  track.sprite.SetOpacity(0);
+  fill_sprite.SetOpacity(0);
+  fill_end_sprite.SetOpacity(0);
+  for (i = 0; i < 3; i++)
+    place(dots[i], dot_picture, (i - 1) * DOT_SPACING, DOTS_Y_LOADING);
+}
+
+fun show_setup()
+{
+  loading.sprite.SetOpacity(0);
+  setup.sprite.SetOpacity(1);
+  power.sprite.SetOpacity(1);
+  for (i = 0; i < 3; i++)
+    place(dots[i], dot_picture, (i - 1) * DOT_SPACING, DOTS_Y_SETUP);
+}
+
+fun show_progress(percent)
+{
+  track.sprite.SetOpacity(1);
+  # Never narrower than the two rounded ends, so 0 % is a dot at the left of the track.
+  local.width = Math.Int(fill_picture.GetWidth() * Math.Clamp(percent, 0, 100) / 100);
+  width = Math.Max(width, 2 * fill_end_width);
+  fill_sprite.SetImage(fill_picture.Crop(0, 0, width - fill_end_width, fill_picture.GetHeight()));
+  fill_sprite.SetOpacity(1);
+  fill_end_sprite.SetX(fill_x + width - fill_end_width);
+  fill_end_sprite.SetOpacity(1);
+}
+
+# The script language cannot turn text into a number, so look each digit up. Stops at the first other character.
+for (i = 0; i < 10; i++)
+  DIGITS["" + i] = i;
+
+fun parse_number(text)
+{
+  local.value = 0;
+  for (local.i = 0; DIGITS[text.CharAt(i)] >= 0; i++)
+    value = value * 10 + DIGITS[text.CharAt(i)];
+  return value;
+}
+
+# ----- Status messages -----
+COPY_PREFIX = "videoloop-copy:";
+COPY_PREFIX_LENGTH = 15;
+
+fun on_status(status)
+{
+  if (status == "videoloop-setup")
+    show_setup();
+  else if (status == "videoloop-restarting")
+    show_loading();
+  else if (status.SubString(0, COPY_PREFIX_LENGTH) == COPY_PREFIX)
+  {
+    show_setup();
+    # 3 more characters: up to "100".
+    show_progress(parse_number(status.SubString(COPY_PREFIX_LENGTH, COPY_PREFIX_LENGTH + 3)));
+  }
+  # Anything else is ignored: systemd sends the name of every unit it starts.
+}
+Plymouth.SetUpdateStatusFunction(on_status);
+
+# ----- Animation -----
+FRAMES_PER_SECOND = 25; # half of Plymouth's 50: smooth enough for a slow pulse, and less work for the CPU
+PULSE_SECONDS = 1.8;
+PULSE_STEP = 2 * Math.Pi / (FRAMES_PER_SECOND * PULSE_SECONDS);
+angle = 0;
+
+fun on_refresh()
+{
+  angle += PULSE_STEP;
+  # Each dot follows the one before it by 0.9 radians (about a seventh of a pulse); opacity 0.2 to 0.9.
+  for (local.i = 0; i < 3; i++)
+    dots[i].SetOpacity(0.55 + 0.35 * Math.Sin(angle - i * 0.9));
+}
+Plymouth.SetRefreshRate(FRAMES_PER_SECOND);
+Plymouth.SetRefreshFunction(on_refresh);
+
+show_loading();

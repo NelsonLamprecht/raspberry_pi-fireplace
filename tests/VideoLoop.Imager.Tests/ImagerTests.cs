@@ -99,7 +99,7 @@ public class BootPartitionTests : IDisposable
 
         Assert.Contains("dtoverlay=disable-bt", File.ReadAllText(Path.Combine(root, "config.txt")));
         var cmdline = File.ReadAllText(Path.Combine(root, "cmdline.txt"));
-        Assert.Equal("console=tty1 root=PARTUUID=abc rootwait systemd.mask=userconfig.service quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0\n", cmdline);
+        Assert.Equal("console=tty1 root=PARTUUID=abc rootwait systemd.mask=userconfig.service quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0 splash plymouth.ignore-serial-consoles\n", cmdline);
     }
 
     [Fact]

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Video Loop
+Description=Loading screen shown until the video starts
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/videoloop
+ScriptFile=/usr/share/plymouth/themes/videoloop/videoloop.script

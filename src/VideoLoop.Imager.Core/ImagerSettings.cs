@@ -131,7 +131,11 @@ public sealed class ImagerSettings
     /// </summary>
     public bool ReadOnlyOverlay { get; set; } = true;
 
-    /// <summary>Hide the rainbow square, the Raspberry logos and the scrolling boot text.</summary>
+    /// <summary>
+    /// Show a plain loading screen until the video starts instead of the rainbow square, the Raspberry logos and the
+    /// scrolling boot text. False boots with text and no loading screen. The loading screen is part of the image; an
+    /// older image without it only has the logos and most of the text hidden.
+    /// </summary>
     public bool QuietBoot { get; set; } = true;
 
     /// <summary>Switch Bluetooth off (nothing here uses it, and it frees the good UART).</summary>

@@ -50,14 +50,28 @@ Anything else on the command line is an error, and a key in `imager.json` that i
 2. **Writes the card** and reads it back to check every byte (this can be switched off to save time). On the way, the boot partition is made bigger when the video would not fit on the stock one (about 512 MB). With the manifest, a card that is too small is refused before anything is written, and the decompressed image is checked against the published uncompressed SHA-256 (images released before manifests existed skip both checks, with a warning).
 3. **Sets up the first boot** on the card's boot partition. Only this card's own files are added; the player, mpv and the first-boot script are already in the image.
    - `user-data`, `network-config`, `meta-data`: the cloud-init files Raspberry Pi OS Trixie reads on first boot (the same ones the official Imager writes). `user-data` runs the image's own `/opt/videoloop/firstboot.sh`, never a script from your PC.
-   - `videoloop/`: the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, `asound.conf` for that HDMI port, and `provenance.json`, the record of how this card was written. `firstboot.sh` installs nothing: it copies these into place, switches the player on, deletes `video.mkv` from the boot partition, then switches on the [read-only overlay](#read-only-overlay) and restarts the Pi once. On a card written with a stock Raspberry Pi OS image, or with a Video Loop image older than the baked-in first-boot script, it stops with a clear message.
-   - `config.txt` and `cmdline.txt`: camera and DSI display auto-detection off, always (`camera_auto_detect=0` and `display_auto_detect=0` in a `# videoloop: auto-detect off` block, replacing the stock `=1` lines; HDMI is not affected), quiet boot and Bluetooth off, if chosen (`disable_splash=1` and `dtoverlay=disable-bt` in a `# videoloop: boot options` block, before the shutdown and fan blocks; the unmarked `# Added by the Video Loop imager` sections older imagers added on every run are removed), and fan control (on by default): a `dtoverlay=gpio-fan,gpiopin=12,temp=70000` line in a `# videoloop: fan control` block at the end of `config.txt`. Preparing a card again replaces the block (and any other `dtoverlay=gpio-fan` line) rather than adding a second one. The shutdown button (on by default) works the same way: a `dtoverlay=gpio-shutdown,gpio_pin=3` line in a `# videoloop: shutdown button` block just before the fan block.
+   - `videoloop/`: the video (as `video.mkv`), `appsettings.json` with your HDMI port, volume and sound choice, `asound.conf` for that HDMI port, and `provenance.json`, the record of how this card was written. `firstboot.sh` installs nothing: it copies these into place, enables the player, deletes `video.mkv` from the boot partition, then switches on the [read-only overlay](#read-only-overlay) and restarts the Pi once; the video starts after that restart (see [What the screen shows](#what-the-screen-shows)). On a card written with a stock Raspberry Pi OS image, or with a Video Loop image older than the baked-in first-boot script, it stops with a clear message.
+   - `config.txt` and `cmdline.txt`: camera and DSI display auto-detection off, always (`camera_auto_detect=0` and `display_auto_detect=0` in a `# videoloop: auto-detect off` block, replacing the stock `=1` lines; HDMI is not affected), quiet boot with the loading screen, and Bluetooth off, if chosen (`splash` and other options in `cmdline.txt`; `disable_splash=1` and `dtoverlay=disable-bt` in a `# videoloop: boot options` block, before the shutdown and fan blocks; the unmarked `# Added by the Video Loop imager` sections older imagers added on every run are removed), and fan control (on by default): a `dtoverlay=gpio-fan,gpiopin=12,temp=70000` line in a `# videoloop: fan control` block at the end of `config.txt`. Preparing a card again replaces the block (and any other `dtoverlay=gpio-fan` line) rather than adding a second one. The shutdown button (on by default) works the same way: a `dtoverlay=gpio-shutdown,gpio_pin=3` line in a `# videoloop: shutdown button` block just before the fan block.
    - `videoloop/no-overlay.txt`, only when `ReadOnlyOverlay` is false: tells `firstboot.sh` to leave the root file system writable.
    - `videoloop/no-fan-self-test.txt`, only when `FanSelfTest` is false: tells the image's boot-time fan test to leave the fan alone. It is read at every boot, so it can also be added or deleted later on a PC.
 
 4. **Keeps a record** of the card on your PC as `out/cards/<UTC time>-<hostname>.json` in the repository (`out/` is ignored by git), the same JSON as the card's `provenance.json`. Run with `sudo` on macOS or Linux, these files belong to root.
 
 On the Pi, the first boot's log is in `/var/log/videoloop-firstboot.log`, and a copy is left on the boot partition as `videoloop/firstboot-log.txt`, so it can be read on a PC. It starts with the image's manifest (commit and base image) and the card's `provenance.json`.
+
+## What the screen shows
+
+With `QuietBoot` on (the default) the Pi shows a plain loading screen, white on black, from a few seconds after power-on until the video starts:
+
+1. **First boot:** "Loading", then "Setting up for the first time" and "Please keep the power on" while `firstboot.sh` runs, with a progress bar while the video is copied. The bar follows what is really on the card, so it can move in steps.
+2. **One restart:** "Loading" again. This restart is planned, not a crash: the [read-only overlay](#read-only-overlay) can only start with a fresh boot. The video does not start before it. With `ReadOnlyOverlay` false there is no restart, and the video starts as soon as it is copied.
+3. **Every later boot:** "Loading" until the video starts.
+
+If the first boot fails, the loading screen closes and the `FAILED` line and the login prompt appear. If the player has not started 60 seconds after power-on (on the first boot: once the setup has finished), the loading screen closes too and the login prompt appears.
+
+Set `QuietBoot` to false to see the boot text instead; there is no loading screen then. On a card that is already written, delete the word `splash` from the single line in `cmdline.txt` on the boot partition to switch off just the loading screen, and `quiet` and `loglevel=3` as well to see the boot text.
+
+The loading screen is part of the image (Plymouth, with the theme in `deploy/splash`), so it needs an image release that includes it. To change the wording, edit `deploy/splash/make-images.py`, run it and build a new image.
 
 ## Pinning a release
 
@@ -98,7 +112,7 @@ To check that the video on the Pi is still the one that was written, compare `sh
 
 ## Read-only overlay
 
-At the end of a successful first boot (video copied in, player switched on), `firstboot.sh` switches on Raspberry Pi OS's own overlay file system with `raspi-config nonint enable_overlayfs` and restarts the Pi once. From then on:
+At the end of a successful first boot (video copied in, player enabled), `firstboot.sh` switches on Raspberry Pi OS's own overlay file system with `raspi-config nonint enable_overlayfs` and restarts the Pi once, before the video starts for the first time. From then on:
 
 - The root file system (`/`) is mounted **read-only**. Every write (logs, temporary files, anything you change) goes to a layer in RAM and is **thrown away at power-off or restart**.
 - That protects the SD card: almost nothing is written to the root file system, so it does not wear out, and pulling the power cannot corrupt it. A video loop player is often switched off at the wall, so this matters. The FAT boot partition is the exception: it stays writable, and the player appends a line to `videoloop/events.log` there at every start or restart and to `videoloop/diagnostics.log` every 5 minutes, so a power cut in the instant of such a write can, rarely, damage that partition. Setting `DiagnosticsLogPath` to `""` stops the regular writes (see [VIDEO.md](VIDEO.md#the-diagnostics-log-gpu-decoding-and-dropped-frames)).
@@ -129,7 +143,7 @@ Changes made while the overlay is on are lost at the next restart, and copying a
 
 ## Building the image
 
-The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which first runs the tests, then `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the latest Raspberry Pi OS Lite (64-bit) image, or the one pinned in `deploy/base-image.env` (see [The base image](#the-base-image)), installs mpv, alsa-utils, overlayroot (for the [read-only overlay](#read-only-overlay)), `VideoLoopHost` and the first-boot script, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256`, `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)) and `.base-image.env`.
+The image is built by the GitHub Actions workflow `.github/workflows/image.yml`, which first runs the tests, then `deploy/build-image.sh` on an arm64 runner (`ubuntu-24.04-arm`). It starts from the latest Raspberry Pi OS Lite (64-bit) image, or the one pinned in `deploy/base-image.env` (see [The base image](#the-base-image)), installs mpv, alsa-utils, overlayroot (for the [read-only overlay](#read-only-overlay)), Plymouth (for the [loading screen](#what-the-screen-shows)), `VideoLoopHost` and the first-boot script, and produces `videoloop-<version>-<release date>-arm64-lite.img.xz` with its `.sha256`, `.manifest.txt` (see [Provenance](#provenance-tracing-a-card)) and `.base-image.env`.
 
 - **A release:** merge the change into `main`, then push a tag `image-vX.Y.Z` on a commit that is on `main` (for example `git tag image-v1.0.0 origin/main && git push origin image-v1.0.0`). The workflow attaches the image, its `.sha256`, its `.manifest.txt` and its `.base-image.env` to a GitHub release with that tag, and the imager picks it up from then on (or pin it with `ImageTag`). A tag containing `-` (for example `image-v1.0.0-rc1`) becomes a prerelease, which the imager ignores unless pinned, so it is a safe way to test. Pushing the tag is the whole release: the workflow builds, then creates and publishes the release. Don't create or publish the release on GitHub's **Releases** page: that creates the tag together with an immutable empty release that can never take the image, so the workflow refuses it within the first minute and you have to tag a new version. The release is refused when the tag's commit is not on `main`, and when the release already has files: a published image is never replaced. To publish again on purpose, delete the release on GitHub (cards already written still name the old SHA-256 in their provenance) or, better, tag a new version.
 - **A test build:** run the workflow by hand (Actions > image > Run workflow). The image is kept as a build artifact for 7 days instead of a release; download it and pass it with `--os-image`. The Run workflow button only appears once `image.yml` is on the default branch (`main`).
@@ -142,7 +156,7 @@ The image is built by the GitHub Actions workflow `.github/workflows/image.yml`,
 
   It also needs `curl`, `jq`, `xz`, `sfdisk`, `e2fsck` and `resize2fs`. `--base-image <file.img.xz>` starts from a Raspberry Pi OS image you already have; it must be checked, with `--base-sha256 <hex>` or a `<file>.sha256` next to it (or knowingly skipped with `--allow-unverified-base`), and it must contain cloud-init (`/etc/cloud`). `--help` lists the options. A local build records `builder: local` and the commit from `git` in its manifest, with `-dirty` added when there are uncommitted changes, so it is never mistaken for a release. On Windows, build in WSL: see [Building in WSL](#building-in-wsl).
 
-The build stops rather than produce an image that would fail quietly on the Pi: it checks that `overlayroot` is inside `/boot/firmware/initramfs8` (and `initramfs_2712` when present), the initramfs files the Pi's firmware actually loads, so the read-only overlay really comes up.
+The build stops rather than produce an image that would fail quietly on the Pi: it checks that `overlayroot` is inside `/boot/firmware/initramfs8` (and `initramfs_2712` when present), the initramfs files the Pi's firmware actually loads, so the read-only overlay really comes up, and it checks the same files for the loading screen.
 
 ### The base image
 
@@ -255,7 +269,7 @@ Refused disks are still listed, with the reason, so you can see why a reader is 
 | `Timezone` / `KeyboardLayout` | `America/Chicago` / `us` | Locale |
 | `HdmiPort` | 0 | 0 is the micro-HDMI next to the USB-C power socket |
 | `Audio` / `Volume` | true / 60 | Sound over HDMI, 0 to 100 |
-| `QuietBoot` | true | No rainbow, logos or boot text |
+| `QuietBoot` | true | A loading screen until the video starts, and no rainbow, logos or boot text (see [What the screen shows](#what-the-screen-shows)). False shows the boot text instead |
 | `DisableBluetooth` | true | Bluetooth off |
 | `FanControl` | true | The firmware switches a fan on above `FanOnTemperatureC` and off 10 °C below it (`gpio-fan` overlay). Harmless on a Pi without a fan; `--no-fan` or false leaves `config.txt` without it |
 | `FanGpioPin` | 12 | BCM GPIO pin that switches the fan, 2 to 27. 12 is the fan board in the NComputing RX420 case; the official Raspberry Pi 4 case fan uses GPIO 14 (`--fan-pin 14`) |
@@ -293,6 +307,8 @@ ssh <user>@<host>.local 'cd pi && chmod +x install.sh VideoLoopHost && sudo ./in
 - **"Failed to start systemd-remount-fs" or "Dependency failed" for swap at boot:** images up to `image-v1.0.0-rc8` show this with the overlay on. The video is unaffected; only swap is off. Newer images fix it: write the card again with a newer image.
 - **The fan does not spin at boot:** `journalctl -u videoloop-fan-selftest -b` says what the 5 s fan test did: `no gpio-fan, skipping` means the `gpio-fan` overlay is missing from `config.txt` (`FanControl` off) or did not load; `off` means `videoloop/no-fan-self-test.txt` is on the boot partition. If it says the fan was on but nothing moved, check the wiring and `FanGpioPin`. An image older than the setting has no such service.
 - **What happened before a power cut:** `videoloop/events.log` on the boot partition; the journal starts empty at every boot. `videoloop/diagnostics.log` next to it shows how playback was going (decoding, dropped frames, temperature, throttling).
+- **The Pi restarts by itself during the first boot:** that is the one planned restart; see [What the screen shows](#what-the-screen-shows). If it keeps restarting, it is something else: check the power supply, and read `videoloop/firstboot-log.txt` and `videoloop/events.log` on the boot partition.
+- **"Loading" never goes away, or never appears:** a login prompt should replace it after about a minute. To see what the Pi is doing, delete `splash`, `quiet` and `loglevel=3` from `cmdline.txt` on the boot partition. If it never appears, the image may be older than the loading screen.
 
 ## Limits worth knowing
 
