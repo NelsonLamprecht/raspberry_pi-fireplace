@@ -124,6 +124,9 @@ internal sealed class MpvSupervisor : BackgroundService
             return $"mpv was not found at '{_o.MpvPath}' (install it with: sudo apt install mpv)";
         }
 
+        // Asked before every start, because the TV may have been changed since the last one.
+        string? screenMode = await ScreenMode.QueryAsync(_o, _log, stop);
+
         PrepareSocket();
 
         var psi = new ProcessStartInfo(_o.MpvPath)
@@ -132,7 +135,7 @@ internal sealed class MpvSupervisor : BackgroundService
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        foreach (string arg in BuildArguments())
+        foreach (string arg in BuildArguments(screenMode))
         {
             psi.ArgumentList.Add(arg);
         }
@@ -201,15 +204,15 @@ internal sealed class MpvSupervisor : BackgroundService
     }
 
     /// <summary>The command line for mpv. Every option is explained here, once.</summary>
-    private IEnumerable<string> BuildArguments()
+    private IEnumerable<string> BuildArguments(string? screenMode)
     {
         // --no-config           ignore any mpv settings files on the machine, so the behaviour is always the same
         yield return "--no-config";
 
-        // --vo=drm              draw straight to the screen through DRM/KMS, no desktop needed
+        // --vo=gpu              let the GPU draw; with --gpu-context=drm (ExtraArguments) no desktop is needed
         yield return $"--vo={_o.VideoOutput}";
 
-        // --hwdec=auto-safe     use the Pi's hardware video decoder when mpv trusts it, else decode on the CPU
+        // --hwdec=drm,auto-safe try the "drm" hardware decoder first, else mpv's own choice (hardware or CPU)
         yield return $"--hwdec={_o.HardwareDecoding}";
 
         // --fullscreen          fill the screen
@@ -246,6 +249,12 @@ internal sealed class MpvSupervisor : BackgroundService
         if (!string.IsNullOrWhiteSpace(_o.AudioOutput))
         {
             yield return $"--ao={_o.AudioOutput}";
+        }
+
+        // --drm-mode            1080p at 60 Hz on a 4K TV (see ScreenMode); absent = the screen's preferred mode
+        if (screenMode != null)
+        {
+            yield return $"--drm-mode={screenMode}";
         }
 
         foreach (string extra in _o.ExtraArguments)

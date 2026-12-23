@@ -26,14 +26,18 @@ internal sealed class PlayerOptions
     public int Volume { get; set; } = 100;
 
     /// <summary>
-    /// mpv video output. "drm" draws straight to the screen through DRM/KMS with no desktop, which is what the Pi
-    /// needs. Other values are for testing, for example "null" (draw nothing) or "x11" on a desktop.
+    /// mpv video output. "gpu" with "--gpu-context=drm" in <see cref="ExtraArguments"/> (what appsettings.json sets)
+    /// lets the GPU draw straight to the screen with no desktop. "drm" also needs no desktop, but converts and
+    /// copies every frame on the CPU, which can drop frames at 1080p60. Other values are for testing, for example
+    /// "null" (draw nothing) or "x11" on a desktop.
     /// </summary>
     public string VideoOutput { get; set; } = "drm";
 
     /// <summary>
-    /// How mpv decodes video. "auto-safe" uses the Pi's hardware decoder when mpv can and falls back to the CPU
-    /// otherwise (1080p30 H.264 is easy for the Pi 4's four cores). "no" forces the CPU.
+    /// How mpv decodes video: one method, or a comma-separated list tried in order. "auto-safe" uses the Pi's
+    /// hardware decoder when mpv can and falls back to the CPU otherwise (1080p30 H.264 is easy for the Pi 4's four
+    /// cores). "drm,auto-safe" (what appsettings.json sets) tries "drm" first, which hands frames to the GPU without
+    /// a copy, and uses "auto-safe" for clips it cannot decode, such as H.264. "no" forces the CPU.
     /// </summary>
     public string HardwareDecoding { get; set; } = "auto-safe";
 
