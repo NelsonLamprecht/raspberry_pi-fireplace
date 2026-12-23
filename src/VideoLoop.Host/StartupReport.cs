@@ -10,8 +10,8 @@ namespace VideoLoop.Host;
 /// image it came in, the settings in effect, and the video's size and SHA-256. Together with the card's
 /// /opt/videoloop/provenance.json and image-manifest.txt this ties a running player to exactly what it plays.
 ///
-/// The video's SHA-256 needs the whole file read (often ~1 GB, 10-20 s from SD), so it is logged later from the
-/// background; playback never waits for it.
+/// The video's SHA-256 needs the whole file read (often ~1 GB) from the SD card that mpv also loads from, so it is
+/// worked out in the background a minute after the start; playback never waits for it.
 /// </summary>
 internal sealed class StartupReport : BackgroundService
 {
@@ -20,6 +20,9 @@ internal sealed class StartupReport : BackgroundService
 
     /// <summary>1 MiB reads: few calls for the hash, small enough not to starve mpv reading the same card.</summary>
     private const int ReadBufferBytes = 1024 * 1024;
+
+    /// <summary>Leaves the SD card to mpv at the start; by then the video is normally playing.</summary>
+    private static readonly TimeSpan HashDelay = TimeSpan.FromSeconds(60);
 
     private readonly ILogger<StartupReport> _log;
     private readonly PlayerOptions _o;
@@ -44,17 +47,17 @@ internal sealed class StartupReport : BackgroundService
             return;
         }
 
-        // Let the supervisor start mpv first; the hash is information, not a precondition.
-        await Task.Yield();
         try
         {
+            // Let the video start first; the hash is information, not a precondition.
+            await Task.Delay(HashDelay, stop);
             var size = new FileInfo(_o.VideoPath).Length;
             var sha = await Task.Run(() => Sha256Async(_o.VideoPath, stop), stop);
             _log.LogInformation("Video {Path}: {Size} bytes, SHA-256 {Sha256}.", _o.VideoPath, size, sha);
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested)
         {
-            // Shutting down before the hash finished: nothing to report.
+            // Shutting down before the hash was finished (or started): nothing to report.
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

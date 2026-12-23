@@ -16,8 +16,8 @@ internal static partial class ScreenMode
     /// <summary>Refresh rates to use, best first. 59.94 is the NTSC variant of 60 that some TVs offer instead.</summary>
     private static readonly decimal[] WantedRates = [60.00m, 59.94m];
 
-    /// <summary>Listing the modes normally takes well under a second; past this mpv is stuck.</summary>
-    private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(5);
+    /// <summary>Loading mpv for the first time from a slow SD card can take several seconds; past this it is stuck.</summary>
+    private static readonly TimeSpan QueryTimeout = TimeSpan.FromSeconds(20);
 
     /// <summary>One line of mpv's list. Name has a trailing "i" for an interlaced mode.</summary>
     internal readonly record struct Mode(string Name, int Width, int Height, decimal Rate);
@@ -119,6 +119,7 @@ internal static partial class ScreenMode
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(QueryTimeout);
 
+        // Do not add --no-terminal: it hides the list.
         using var mpv = new Process
         {
             StartInfo = new ProcessStartInfo(mpvPath, ["--no-config", "--drm-mode=help"])

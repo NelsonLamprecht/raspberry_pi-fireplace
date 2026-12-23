@@ -95,7 +95,7 @@ Every card can be traced to the exact commit, image, package set, video and sett
 | Overlay check | `videoloop/boot2-status.txt` on the boot partition | Written once, on the boot after the first boot: whether `/` is the read-only overlay (`findmnt /`, `raspi-config`), whether the player is running, which systemd units failed, and the swap in use |
 | Event log | `videoloop/events.log` (and `events.log.1`) on the boot partition | One line per player start, restart and failure, kept across power cuts ([VIDEO.md](VIDEO.md#the-event-log-player-restarts-after-a-power-cut)) |
 | Diagnostics log | `videoloop/diagnostics.log` (and `diagnostics.log.1`) on the boot partition | One line every 5 minutes while playing: hardware or software decoding, dropped frames, temperature, clock, throttling and fan; the last 3 to 6 days of playing ([VIDEO.md](VIDEO.md#the-diagnostics-log-gpu-decoding-and-dropped-frames)). Needs an image release that includes it |
-| Player start record | `journalctl -u videoloop` on the Pi | At every start: the host's version and commit, the image's commit, the player settings, and the video's size and SHA-256 |
+| Player start record | `journalctl -u videoloop` on the Pi | At every start: the host's version and commit, the image's commit, the player settings and, about a minute later, the video's size and SHA-256 |
 
 **Reading a card on a PC:** open `videoloop/provenance.json` on the boot partition. `image.releaseTag` names the release, `image.sha256` matches that release's `.sha256`, and `image.buildCommit` is the commit to look at (`git show <commit>`).
 
