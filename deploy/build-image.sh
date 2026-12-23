@@ -515,6 +515,17 @@ for unit in cloud-init-main cloud-init-local cloud-init-network cloud-config clo
   install -d -m 0755 "$MNT/etc/systemd/system/$unit.service.d"
   install -m 0644 "$REPO/deploy/cloud-init-console-videoloop.conf" "$MNT/etc/systemd/system/$unit.service.d/videoloop.conf"
 done
+# Raspberry Pi's cloud-init package dropped its netplan_nm_patch module but still lists it in cloud.cfg, so every
+# boot would log "Could not find module" and cloud-init status would report "degraded".
+NETPLAN_NM_LINE='^[[:space:]]*-[[:space:]]*netplan_nm_patch[[:space:]]*$'
+if grep -qs "$NETPLAN_NM_LINE" "$MNT/etc/cloud/cloud.cfg" \
+  && [ ! -e "$MNT/usr/lib/python3/dist-packages/cloudinit/config/cc_netplan_nm_patch.py" ]; then
+  sed -i "/$NETPLAN_NM_LINE/d" "$MNT/etc/cloud/cloud.cfg"
+  if grep -q "$NETPLAN_NM_LINE" "$MNT/etc/cloud/cloud.cfg"; then
+    die "netplan_nm_patch is still listed in /etc/cloud/cloud.cfg"
+  fi
+  echo "Removed netplan_nm_patch from /etc/cloud/cloud.cfg (cloud-init no longer has that module)"
+fi
 # plymouth-quit and plymouth-quit-wait: the first would close the loading screen as soon as the system is up, but
 # cloud-init only runs firstboot.sh after that. Just delaying it would hang the boot: the login prompt waits for
 # plymouth-quit-wait, the rest of the boot for the login prompt, and cloud-init for the rest of the boot. So the
