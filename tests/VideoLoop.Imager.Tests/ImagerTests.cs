@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Xunit;
 
 namespace VideoLoop.Imager.Tests;
@@ -56,7 +57,7 @@ public class BootPartitionTests : IDisposable
         var video = Path.Combine(source, "clip.mkv");
         File.WriteAllBytes(video, [1, 2, 3, 13, 10]);
         var appSettings = Path.Combine(source, "appsettings.json");
-        File.WriteAllText(appSettings, """{ "Player": { "Volume": 100, "VideoOutput": "drm" } }""");
+        File.WriteAllText(appSettings, """{ "Player": { "Volume": 100, "VideoOutput": "gpu", "ExtraArguments": ["--gpu-context=drm"] } }""");
 
         var settings = new ImagerSettings { WifiSsid = "Home", HdmiPort = 1, Volume = 40, Audio = false };
         var answers = new CardAnswers("living-room", null, ["ssh-ed25519 AAAAkey me@pc"], WifiPsk.Derive("Home", "password1"));
@@ -73,8 +74,8 @@ public class BootPartitionTests : IDisposable
         var app = File.ReadAllText(Path.Combine(folder, "appsettings.json"));
         Assert.Contains("vc4hdmi1", app);
         Assert.Contains("\"Volume\": 40", app);
-        Assert.Contains("--aid=no", app);
-        Assert.Contains("\"VideoOutput\": \"drm\"", app);
+        Assert.Equal(["--gpu-context=drm", "--aid=no"], ExtraArguments(app));
+        Assert.Contains("\"VideoOutput\": \"gpu\"", app);
         Assert.Contains("vc4hdmi1", File.ReadAllText(Path.Combine(folder, "asound.conf")));
 
         var userData = File.ReadAllText(Path.Combine(root, "user-data"));
@@ -100,6 +101,25 @@ public class BootPartitionTests : IDisposable
         Assert.Contains("dtoverlay=disable-bt", File.ReadAllText(Path.Combine(root, "config.txt")));
         var cmdline = File.ReadAllText(Path.Combine(root, "cmdline.txt"));
         Assert.Equal("console=tty1 root=PARTUUID=abc rootwait systemd.mask=userconfig.service quiet loglevel=3 logo.nologo vt.global_cursor_default=0 consoleblank=0 splash plymouth.ignore-serial-consoles\n", cmdline);
+    }
+
+    [Fact]
+    public void AudioOffWorksWithoutExtraArgumentsInTheHostSettings()
+    {
+        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
+        File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
+        var appSettings = Path.Combine(source, "appsettings.json");
+        File.WriteAllText(appSettings, "{}");
+
+        BootPartition.Prepare(root, new ImagerSettings { Audio = false }, new CardAnswers("pi", null, [], null), new Payload([], appSettings));
+
+        Assert.Equal(["--aid=no"], ExtraArguments(File.ReadAllText(Path.Combine(root, "videoloop", "appsettings.json"))));
+    }
+
+    private static string[] ExtraArguments(string appSettings)
+    {
+        using var json = JsonDocument.Parse(appSettings);
+        return [.. json.RootElement.GetProperty("Player").GetProperty("ExtraArguments").EnumerateArray().Select(a => a.GetString()!)];
     }
 
     [Fact]

@@ -206,10 +206,10 @@ internal sealed class MpvSupervisor : BackgroundService
         // --no-config           ignore any mpv settings files on the machine, so the behaviour is always the same
         yield return "--no-config";
 
-        // --vo=drm              draw straight to the screen through DRM/KMS, no desktop needed
+        // --vo=gpu              let the GPU draw; with --gpu-context=drm (ExtraArguments) no desktop is needed
         yield return $"--vo={_o.VideoOutput}";
 
-        // --hwdec=auto-safe     use the Pi's hardware video decoder when mpv trusts it, else decode on the CPU
+        // --hwdec=drm,auto-safe try the "drm" hardware decoder first, else mpv's own choice (hardware or CPU)
         yield return $"--hwdec={_o.HardwareDecoding}";
 
         // --fullscreen          fill the screen

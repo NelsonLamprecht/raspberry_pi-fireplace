@@ -109,8 +109,16 @@ public static class BootPartition
         player["Volume"] = Math.Clamp(s.Volume, 0, 100);
         if (!s.Audio)
         {
-            // --aid=no tells mpv to ignore the clip's sound track entirely.
-            player["ExtraArguments"] = new JsonArray("--aid=no");
+            // --aid=no tells mpv to ignore the clip's sound track entirely. Added to the host's own arguments,
+            // which the picture needs (--gpu-context=drm).
+            if (player["ExtraArguments"] is JsonArray extraArguments)
+            {
+                extraArguments.Add((JsonNode)"--aid=no");
+            }
+            else
+            {
+                player["ExtraArguments"] = new JsonArray("--aid=no");
+            }
         }
 
         return json.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + "\n";
