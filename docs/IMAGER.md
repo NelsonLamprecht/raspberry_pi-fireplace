@@ -154,7 +154,7 @@ The image is built by the GitHub Actions workflow `.github/workflows/image.yml`,
   sudo deploy/build-image.sh --host artifacts/pi --out out --version 1.0.0-local
   ```
 
-  It also needs `curl`, `jq`, `xz`, `sfdisk`, `e2fsck` and `resize2fs`. `--base-image <file.img.xz>` starts from a Raspberry Pi OS image you already have; it must be checked, with `--base-sha256 <hex>` or a `<file>.sha256` next to it (or knowingly skipped with `--allow-unverified-base`), and it must contain cloud-init (`/etc/cloud`). `--help` lists the options. A local build records `builder: local` and the commit from `git` in its manifest, with `-dirty` added when there are uncommitted changes, so it is never mistaken for a release. On Windows, build in WSL: see [Building in WSL](#building-in-wsl).
+  It also needs `curl`, `jq`, `xz`, `sfdisk`, `e2fsck` and `resize2fs`. `--base-image <file.img.xz>` starts from a Raspberry Pi OS image you already have; it must be checked, with `--base-sha256 <hex>` or a `<file>.sha256` next to it (or knowingly skipped with `--allow-unverified-base`), and it must contain cloud-init (`/etc/cloud`). `--help` lists the options. A local build records `builder: local` and the commit from `git` in its manifest, with `-dirty` added when there are uncommitted changes, so it is never mistaken for a release. On Windows, build in WSL: see [Building and testing in WSL](#building-and-testing-in-wsl).
 
 The build stops rather than produce an image that would fail quietly on the Pi: it checks that `overlayroot` is inside `/boot/firmware/initramfs8` (and `initramfs_2712` when present), the initramfs files the Pi's firmware actually loads, so the read-only overlay really comes up, and it checks the same files for the loading screen.
 
@@ -178,33 +178,35 @@ deploy/latest-base-image.sh --write   # overwrite deploy/base-image.env with it;
 
 `sudo deploy/build-image.sh ... --latest` uses the latest image even when `deploy/base-image.env` pins one.
 
-### Building in WSL
+### Building and testing in WSL
 
 `deploy/build-image.sh` runs in WSL 2 on Windows the same way it runs in CI, with the arm64 programs emulated by qemu:
 
-1. **Use WSL 2 with Ubuntu 24.04** (`wsl --install -d Ubuntu-24.04` in PowerShell), and switch on systemd in it, which `binfmt-support` needs to register qemu at start-up: put these lines in `/etc/wsl.conf` inside Ubuntu, then run `wsl --shutdown` in PowerShell and open Ubuntu again.
+1. **Use WSL 2 with Ubuntu 24.04** (`wsl --install -d Ubuntu-24.04` in PowerShell). `binfmt-support` needs systemd to register qemu at start-up. Current Ubuntu installs normally have it on: check with `systemctl is-system-running` (anything but `offline` is fine). Only if it is off, put these lines in `/etc/wsl.conf` inside Ubuntu, then run `wsl --shutdown` in PowerShell and open Ubuntu again.
 
    ```ini
    [boot]
    systemd=true
    ```
 
-2. **Install the tools:**
+2. **Install the tools and the .NET 11 SDK.** On Ubuntu 24.04, .NET 11 is only in Ubuntu's backports feed (see [Microsoft's instructions for Ubuntu](https://learn.microsoft.com/dotnet/core/install/linux-ubuntu)):
 
    ```bash
+   sudo add-apt-repository -y ppa:dotnet/backports
    sudo apt update
+   sudo apt install -y dotnet-sdk-11.0
    sudo apt install -y qemu-user-static binfmt-support curl jq xz-utils e2fsprogs fdisk util-linux git
    ```
 
-   and the .NET SDK named in `global.json` (see [Microsoft's instructions for Ubuntu](https://learn.microsoft.com/dotnet/core/install/linux-ubuntu)), or publish the host on Windows and copy `artifacts/pi` over.
+3. **Work in the Linux file system**, not under `/mnt/c`: clone the repository into your WSL home folder (`git clone https://github.com/NelsonLamprecht/videoloop-raspberrypi.git ~/videoloop-raspberrypi`). On `/mnt/c` the image work is many times slower, and the file permissions and ownership the image needs do not work.
 
-3. **Check the arm64 emulation:** `cat /proc/sys/fs/binfmt_misc/qemu-aarch64` must say `enabled` and its `flags:` line must contain `F`. The F ("fix binary") flag makes the kernel load the emulator once, up front, so it still works inside the image's chroot, where `/usr/bin/qemu-aarch64-static` does not exist. Without it, every command in the chroot fails with "No such file or directory". If it is missing, run `sudo systemctl restart systemd-binfmt` and look again.
+4. **Run the tests** from the repository root: `dotnet test VideoLoop.slnx -c Release`. This needs no image and no qemu, and also works in PowerShell on Windows.
 
-4. **Check loop devices:** the script attaches the image with `losetup`. `sudo losetup -f` must print a device such as `/dev/loop0`; if it prints an error, run `sudo modprobe loop`.
+5. **Check the arm64 emulation:** `cat /proc/sys/fs/binfmt_misc/qemu-aarch64` must say `enabled` and its `flags:` line must contain `F`. The F ("fix binary") flag makes the kernel load the emulator once, up front, so it still works inside the image's chroot, where `/usr/bin/qemu-aarch64-static` does not exist. Without it, every command in the chroot fails with "No such file or directory". If it is missing, run `sudo systemctl restart systemd-binfmt` and look again.
 
-5. **Work in the Linux file system**, not under `/mnt/c`: clone the repository into your WSL home folder (`git clone https://github.com/NelsonLamprecht/videoloop-raspberrypi.git ~/videoloop-raspberrypi`). On `/mnt/c` the multi-gigabyte image work is many times slower, and file permissions and ownership (which the image's files need) do not work.
+6. **Check loop devices:** the script attaches the image with `losetup`. `sudo losetup -f` must print a device such as `/dev/loop0`; if it prints an error, run `sudo modprobe loop`.
 
-6. **Build** from the repository root:
+7. **Build** from the repository root:
 
    ```bash
    dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o artifacts/pi
@@ -212,6 +214,8 @@ deploy/latest-base-image.sh --write   # overwrite deploy/base-image.env with it;
    ```
 
    The image, its `.sha256`, its `.manifest.txt` and its `.base-image.env` land in `out/` in the repository (ignored by git). From Windows they are at `\\wsl$\Ubuntu-24.04\home\<you>\videoloop-raspberrypi\out`; pass the `.img.xz` to the imager with `--os-image`, and it finds the `.sha256` next to it.
+
+   The 800 MB release image is not downloaded at all. The Raspberry Pi OS base image is downloaded once to `out/cache` and reused until Raspberry Pi publishes a newer one (or, with a pinned `deploy/base-image.env`, until the pin changes). Packages such as mpv are downloaded on every build. The qemu emulation makes the build slower than the 5 to 6 minutes it takes on GitHub's arm64 runner. To rebuild after a change, run `git pull` and repeat the two commands.
 
 ### Checking a release image
 
