@@ -74,7 +74,7 @@ The card holds a key derived from the Wi-Fi password, not the password itself. T
 
 | When | What you see |
 | --- | --- |
-| First boot | "Loading", then "Setting up for the first time" with a progress bar while the video is copied. Keep the power on. |
+| First boot | "Loading", then "Setting up for the first time" with a progress bar while the video is copied. Keep the power on. If it is cut, setup starts again at the next power-on. |
 | One restart | "Loading" again. This restart is planned: it switches on the read-only mode that protects the card. |
 | Later boots | "Loading", then the video |
 
@@ -156,13 +156,8 @@ The date can be wrong, because the Pi has no clock battery. Use `boot` and `up` 
 
 **First boot**
 
-- **`FAILED` on screen, or a fast-blinking LED:** read `videoloop/firstboot-log.txt`. Write the card again, or fix the cause and retry on the Pi:
-
-  ```bash
-  sudo bash /opt/videoloop/firstboot.sh
-  ```
-
-  The video must still be in the card's `videoloop` folder as `video.mkv`. Don't run this after a successful first boot, because the setup removes that file.
+- **`FAILED` on screen, or a fast-blinking LED:** read `videoloop/firstboot-log.txt`. Fix the cause, or write the card again. Then turn the Pi off and on: setup retries by itself.
+- **"image is too old":** write the card again with a newer image, from the same version as the imager.
 - **It keeps restarting:** only one restart is planned. Check the power supply, then `firstboot-log.txt` and `events.log`.
 
 **Picture and sound**

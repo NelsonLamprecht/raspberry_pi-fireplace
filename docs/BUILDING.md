@@ -7,7 +7,7 @@ To make a card from a finished release, see the [guide](GUIDE.md) instead.
 - **Prep** (`src/VideoLoop.Prep`) turns a clip into a smooth loop with ffmpeg, on your PC.
 - **The image** (`deploy/build-image.sh`) is Raspberry Pi OS Lite with mpv, the host and the first-boot script already installed.
 - **The imager** (`src/VideoLoop.Imager`) writes the image to a card and adds your video and settings to its boot partition.
-- **First boot** (`deploy/firstboot.sh`) copies the video and settings into place, switches on the overlay and restarts once.
+- **First boot** (`deploy/firstboot.sh`) copies the video and settings into place, switches on the overlay and restarts once. `videoloop-setup.service` runs it at every boot until setup is done.
 - **The host** (`src/VideoLoop.Host`) starts mpv at every boot, checks it and restarts it if it stops.
 - **The overlay** keeps the main partition read-only and sends writes to memory. The boot partition stays writable for the logs.
 

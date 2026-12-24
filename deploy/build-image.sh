@@ -29,8 +29,8 @@
 # installed here and only shows with "splash" on the kernel command line, which the imager adds with QuietBoot.
 #
 # videoloop.service is installed but NOT enabled: firstboot.sh (baked into the image as
-# /opt/videoloop/firstboot.sh and run by cloud-init on the card's first boot) enables it once the card's own
-# video and settings are in place.
+# /opt/videoloop/firstboot.sh and run by videoloop-setup.service on the card's first boot) enables it once the
+# card's own video and settings are in place.
 #
 # Provenance: /opt/videoloop/image-manifest.txt (inside) and <image>.manifest.txt (published) record the commit
 # ("-dirty" if uncommitted changes), build time, builder, base image URL and SHA-256, each copied file's SHA-256
@@ -130,7 +130,8 @@ done
 [ -f "$HOST_DIR/VideoLoopHost" ] || die "not found: $HOST_DIR/VideoLoopHost (dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o <dir>)"
 [ -f "$HOST_DIR/appsettings.json" ] || die "not found: $HOST_DIR/appsettings.json"
 for f in asound.conf videoloop.service firstboot.sh journald-videoloop.conf videoloop-boot-status.service boot-status.sh \
-  videoloop-fan-selftest.service fan-selftest.sh remount-fs-videoloop.conf swap-videoloop.conf collect-sources.sh \
+  videoloop-setup.service videoloop-fan-selftest.service fan-selftest.sh remount-fs-videoloop.conf \
+  swap-videoloop.conf collect-sources.sh \
   splash-kernel-option-videoloop.conf getty-tty1-videoloop.conf videoloop-splash-fallback.service \
   videoloop-splash-fallback.timer cloud-init-console-videoloop.conf splash/videoloop.plymouth splash/videoloop.script; do
   [ -f "$REPO/deploy/$f" ] || die "not found: $REPO/deploy/$f"
@@ -527,9 +528,9 @@ if grep -qs "$NETPLAN_NM_LINE" "$MNT/etc/cloud/cloud.cfg" \
   echo "Removed netplan_nm_patch from /etc/cloud/cloud.cfg (cloud-init no longer has that module)"
 fi
 # plymouth-quit and plymouth-quit-wait: the first would close the loading screen as soon as the system is up, but
-# cloud-init only runs firstboot.sh after that. Just delaying it would hang the boot: the login prompt waits for
-# plymouth-quit-wait, the rest of the boot for the login prompt, and cloud-init for the rest of the boot. So the
-# player, firstboot.sh or videoloop-splash-fallback closes it instead.
+# firstboot.sh only runs after that (it waits for cloud-init). Just delaying it would hang the boot: the login prompt
+# waits for plymouth-quit-wait, the rest of the boot for the login prompt, and cloud-init for the rest of the boot. So
+# the player, firstboot.sh or videoloop-splash-fallback closes it instead.
 # plymouth-poweroff and plymouth-halt: "Loading" while the Pi shuts down would be wrong. plymouth-reboot stays.
 for unit in plymouth-quit plymouth-quit-wait plymouth-poweroff plymouth-halt; do
   in_chroot systemctl mask "$unit.service"
@@ -542,9 +543,13 @@ in_chroot systemctl enable videoloop-splash-fallback.timer
 [ -L "$MNT/etc/systemd/system/timers.target.wants/videoloop-splash-fallback.timer" ] \
   || die "videoloop-splash-fallback.timer was not enabled"
 
-# Baked in so a card runs the script recorded in this image's manifest. cloud-init runs it as:
-#   bash /opt/videoloop/firstboot.sh /boot/firmware/videoloop
+# Baked in so a card runs the script recorded in this image's manifest. videoloop-setup.service runs it at every boot
+# until the setup has finished.
 install -m 0755 "$REPO/deploy/firstboot.sh" "$MNT/opt/videoloop/firstboot.sh"
+install -m 0644 "$REPO/deploy/videoloop-setup.service" "$MNT/etc/systemd/system/videoloop-setup.service"
+in_chroot systemctl enable videoloop-setup.service
+[ -L "$MNT/etc/systemd/system/cloud-init.target.wants/videoloop-setup.service" ] \
+  || die "videoloop-setup.service was not enabled"
 
 cat > "$MNT/opt/videoloop/IMAGE-VERSION" <<EOF
 version: $VERSION
@@ -577,6 +582,7 @@ base-extract-sha256: ${EXTRACT_SHA256:-not published}
 videoloophost-sha256: $(sha256sum "$HOST_DIR/VideoLoopHost" | cut -d' ' -f1)
 appsettings-sha256: $(sha256sum "$HOST_DIR/appsettings.json" | cut -d' ' -f1)
 firstboot-sha256: $(sha256sum "$REPO/deploy/firstboot.sh" | cut -d' ' -f1)
+setup-service-sha256: $(sha256sum "$REPO/deploy/videoloop-setup.service" | cut -d' ' -f1)
 videoloop-service-sha256: $(sha256sum "$REPO/deploy/videoloop.service" | cut -d' ' -f1)
 asound-conf-sha256: $(sha256sum "$REPO/deploy/asound.conf" | cut -d' ' -f1)
 journald-conf-sha256: $(sha256sum "$REPO/deploy/journald-videoloop.conf" | cut -d' ' -f1)

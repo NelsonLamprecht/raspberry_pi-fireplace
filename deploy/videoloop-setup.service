@@ -1,0 +1,18 @@
+# Runs deploy/firstboot.sh to set up the card, at every boot until it has finished, so a power cut during the first boot
+# does no harm. The script deletes video.mkv from the boot partition as its last step; without it this unit is skipped.
+[Unit]
+Description=Video Loop: first-boot setup, retried at every boot until it has finished
+RequiresMountsFor=/boot/firmware /opt/videoloop
+ConditionPathExists=/boot/firmware/videoloop/video.mkv
+# cloud-init first sets the name, user and network, and must not be cut off by the restart at the end of the setup.
+After=cloud-final.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/videoloop/firstboot.sh /boot/firmware/videoloop
+# Copying a big video takes minutes.
+TimeoutStartSec=infinity
+
+[Install]
+# Not multi-user.target: cloud-final.service starts after that target, so waiting for it would be an ordering cycle.
+WantedBy=cloud-init.target

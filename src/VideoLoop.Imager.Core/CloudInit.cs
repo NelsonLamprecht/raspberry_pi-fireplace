@@ -23,8 +23,8 @@ public static class CloudInit
     /// <summary>The folder on the boot partition that carries the player files (see BootPartition).</summary>
     public const string PayloadFolder = "videoloop";
 
-    /// <summary>Where deploy/build-image.sh installs the first-boot script inside the Video Loop image.</summary>
-    public const string BakedFirstBootScript = "/opt/videoloop/firstboot.sh";
+    /// <summary>Where deploy/build-image.sh installs the unit that sets up the card inside the Video Loop image.</summary>
+    public const string SetupService = "/etc/systemd/system/videoloop-setup.service";
 
     public static string UserData(ImagerSettings s, CardAnswers a)
     {
@@ -78,13 +78,13 @@ public static class CloudInit
             y.AppendLine("  - unattended-upgrades");
         }
 
-        // runcmd runs once, as root, at the end of the first boot: the image's baked-in firstboot.sh copies in the
-        // video and this card's settings from the payload folder. An older image without the script reports that
-        // on tty1 and in firstboot-log.txt (where firstboot.sh reports its own failures) instead of failing silently.
+        // The image's videoloop-setup.service sets up the card. runcmd (once, as root, at the end of the first boot)
+        // only reports an older image without that unit, on tty1 and in firstboot-log.txt (where firstboot.sh reports
+        // its own failures), because such a card would otherwise fail silently.
         var folder = $"{BootMount}/{PayloadFolder}";
         var command =
-            $"if [ -f {BakedFirstBootScript} ]; then exec bash {BakedFirstBootScript} {folder}; fi; " +
-            $"echo 'Video Loop first boot: FAILED - this image has no {BakedFirstBootScript}; write the card with a newer Video Loop image.' " +
+            $"if [ -f {SetupService} ]; then exit 0; fi; " +
+            "echo 'Video Loop first boot: FAILED - this image is too old for this imager (no videoloop-setup.service); write the card with a newer Video Loop image.' " +
             $"| tee {folder}/firstboot-log.txt /dev/tty1; exit 1";
         y.AppendLine("runcmd:");
         y.AppendLine($"  - [ bash, -c, {Quote(command)} ]");
