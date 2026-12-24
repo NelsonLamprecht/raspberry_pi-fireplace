@@ -225,7 +225,7 @@ public sealed class ImagerSettings
         {
             throw new InvalidOperationException(
                 $"FanOnTemperatureC is {FanOnTemperatureC}, but it must be from {MinFanOnTemperatureC} to {MaxFanOnTemperatureC} °C " +
-                "(the default is 60).");
+                $"(the default is {new ImagerSettings().FanOnTemperatureC}).");
         }
 
         if (ShutdownButton && (ShutdownButtonGpioPin < MinGpioPin || ShutdownButtonGpioPin > MaxGpioPin))

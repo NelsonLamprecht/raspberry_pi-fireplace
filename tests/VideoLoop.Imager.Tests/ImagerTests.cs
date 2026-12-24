@@ -52,7 +52,7 @@ public class BootPartitionTests : IDisposable
         File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
         Assert.True(BootPartition.Looks(root));
 
-        var script = Path.Combine(source, "install.sh");
+        var script = Path.Combine(source, "script.sh");
         File.WriteAllText(script, "#!/bin/bash\r\necho hi\r\n");
         var video = Path.Combine(source, "clip.mkv");
         File.WriteAllBytes(video, [1, 2, 3, 13, 10]);
@@ -61,14 +61,14 @@ public class BootPartitionTests : IDisposable
 
         var settings = new ImagerSettings { WifiSsid = "Home", HdmiPort = 1, Volume = 40, Audio = false };
         var answers = new CardAnswers("living-room", null, ["ssh-ed25519 AAAAkey me@pc"], WifiPsk.Derive("Home", "password1"));
-        var payload = new Payload([(script, "install.sh"), (video, "video.mkv")], appSettings);
+        var payload = new Payload([(script, "script.sh"), (video, "video.mkv")], appSettings);
 
         BootPartition.Prepare(root, settings, answers, payload);
 
         var folder = Path.Combine(root, "videoloop");
 
         // Scripts get Linux line endings; the video is copied byte for byte (its 13,10 must survive).
-        Assert.Equal("#!/bin/bash\necho hi\n", File.ReadAllText(Path.Combine(folder, "install.sh")));
+        Assert.Equal("#!/bin/bash\necho hi\n", File.ReadAllText(Path.Combine(folder, "script.sh")));
         Assert.Equal(new byte[] { 1, 2, 3, 13, 10 }, File.ReadAllBytes(Path.Combine(folder, "video.mkv")));
 
         var app = File.ReadAllText(Path.Combine(folder, "appsettings.json"));

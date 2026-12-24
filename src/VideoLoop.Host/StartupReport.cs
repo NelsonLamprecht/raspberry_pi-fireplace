@@ -67,7 +67,7 @@ internal sealed class StartupReport : BackgroundService
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // Normal when running by hand on a PC, or on a Pi set up with install.sh rather than the image.
+            // Normal when running by hand on a PC, which has no image manifest.
             return $"no {ImageManifestPath}";
         }
     }
