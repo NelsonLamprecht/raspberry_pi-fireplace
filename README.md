@@ -65,6 +65,29 @@ Not yet confirmed on a real Pi:
 - the case's power button on GPIO 3
 - changes made since rc11
 
+## Future ideas
+
+Ideas, not commitments. None of this exists yet. Today, each card can already hold a different video.
+
+**First principle:** every player works fully without a network, as today. A network only adds updates.
+
+**Goal:** several players in different places, each with the same or a different video, such as menu boards.
+
+- **Remote updates:** one online list says which player shows which video. Each player fetches a new video, checks it, and only then switches. If anything fails, it keeps the old one. It reports now and then what it plays.
+- **Schedules:** swap whole prebuilt videos by time of day, such as breakfast, lunch and a default. Download them ahead of time. The Pi 4 has no battery-backed clock, so it plays the default until it knows the time. Each place needs its own time zone.
+- **Dynamic content (from an API):** build the video once centrally and distribute it, not on each Pi. The Pi could draw small changing text over the video (not tried yet).
+- **Always offline places:** load new videos from a USB stick. Add a clock module for schedules.
+
+Possible steps:
+
+1. Test networking on one Pi.
+2. Fetch a new video from online storage.
+3. Add the list for many players.
+4. Add schedules.
+5. Add reporting.
+
+Before building a web dashboard or a price editor, compare existing signage products.
+
 ## Licenses
 
 Video Loop's own code is under the [MIT license](LICENSE). The SD card image also contains open-source software under other licenses, including GPL and LGPL (the Linux kernel, mpv, FFmpeg and more), plus Raspberry Pi's redistributable firmware. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
