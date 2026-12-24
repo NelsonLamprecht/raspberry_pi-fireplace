@@ -78,8 +78,8 @@ public sealed class ImagerSettings
     public bool EnableSsh { get; set; } = true;
 
     /// <summary>
-    /// Public key files to allow. "~" means your Windows profile folder. Missing files are skipped with a
-    /// warning. Only the PUBLIC key (.pub) is ever read.
+    /// Public key files to allow. "~" means your Windows profile folder. Missing files are skipped
+    /// silently. Only the PUBLIC key (.pub) is ever read.
     /// </summary>
     public string[] SshPublicKeyFiles { get; set; } = ["~/.ssh/id_ed25519.pub", "~/.ssh/id_rsa.pub"];
 
