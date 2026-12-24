@@ -1,19 +1,38 @@
 #!/usr/bin/env bash
-# Runs once, as root, at the end of the Pi's first boot (cloud-init "runcmd" written by the imager). Baked into
-# the image by deploy/build-image.sh next to mpv and the host, so nothing is installed and no network is needed.
+# Sets up the card on the Pi's first boot, as root. Run by videoloop-setup.service at each boot until it is done, so
+# it must be safe to run again after a power cut. Baked into the image by deploy/build-image.sh next to mpv and the
+# host, so nothing is installed and no network is needed.
 #
 #   bash /opt/videoloop/firstboot.sh [payload folder]      (default: /boot/firmware/videoloop)
+#
+# video.mkv in the payload folder means "setup still to do": deleting it is the last step.
 #
 # The imager leaves the card's own files in the payload folder on the boot partition:
 #   video.mkv, appsettings.json, asound.conf, provenance.json (and no-overlay.txt when the overlay is off,
 #   no-fan-self-test.txt when the boot-time fan test is off)
 # This script copies them into place, enables the player, switches on the read-only overlay file system and
 # restarts once (see "Read-only root" below). The player starts after that restart; without one it starts right away.
-# Output goes to /var/log/videoloop-firstboot.log as well as the boot log, and a diagnostics copy is left in
+# Output goes to /var/log/videoloop-firstboot.log as well as the journal, and a diagnostics copy is left in
 # the payload folder as firstboot-log.txt.
 set -euo pipefail
 HERE="${1:-/boot/firmware/videoloop}"
-# Keep the original stdout and stderr (the boot log) as fd 3 and 4, so the EXIT trap can switch back to them,
+
+# Root is already the overlay: a power cut came after everything except the last step, so only do that one. Root is
+# in RAM now, so a different video cannot be installed.
+if [ "$(findmnt -n -o FSTYPE / || true)" = overlay ]; then
+  if [ ! -e "$HERE/video.mkv" ]; then
+    echo "Setup is already finished."
+  elif [ "$(stat -c %s "$HERE/video.mkv")" = "$(stat -c %s /opt/videoloop/video.mkv || true)" ]; then
+    rm -f "$HERE/video.mkv"
+    sync
+    echo "Setup was already done; removed the leftover $HERE/video.mkv."
+  else
+    echo "$HERE/video.mkv is not the installed video and was not installed: to change the video, write the card again."
+  fi
+  exit 0
+fi
+
+# Keep the original stdout and stderr (the journal) as fd 3 and 4, so the EXIT trap can switch back to them,
 # which closes the pipe into tee, and then wait for tee to finish writing the log file before copying it.
 exec 3>&1 4>&2
 exec > >(tee -a /var/log/videoloop-firstboot.log) 2>&1
@@ -162,8 +181,16 @@ write_diagnostics() {
   } > "$HERE/firstboot-log.txt" 2>&1 || true
   # The boot partition is FAT; sync so the file reaches the card even if the Pi is unplugged soon after.
   sync || true
+
+  # Restart from here, once the log is on the card. systemctl reboot returns at once; the sleep (at most 60 s) keeps
+  # this service active until systemd stops it, or videoloop-splash-fallback could run and close the loading screen.
+  if [ "$rc" -eq 0 ] && [ "$restarting" = yes ]; then
+    systemctl reboot || true
+    sleep 60
+  fi
   exit "$rc"
 }
+restarting=no
 trap write_diagnostics EXIT
 echo "Video Loop first boot: $(date)"
 led_setup
@@ -279,10 +306,6 @@ systemctl daemon-reload
 # Enabled for the next boots, but not started yet: see "Start the player" below.
 systemctl enable videoloop.service
 
-# Free the boot partition: firmware and kernel updates need room there, and everything is in
-# /opt/videoloop now. The small files stay as a record of this card's settings.
-rm -f "$HERE/video.mkv"
-
 # ----- Read-only root (overlay file system) -----
 # From the next boot root is read-only with writes going to RAM: protects the card from wear and power cuts.
 # The boot partition stays writable (no enable_bootro). Opt out: videoloop/no-overlay.txt.
@@ -296,11 +319,15 @@ elif ! command -v raspi-config >/dev/null; then
 elif [ "$(dpkg-query -W -f='${db:Status-Status}' overlayroot 2>/dev/null || true)" != installed ]; then
   echo "WARNING: read-only overlay not enabled: the overlayroot package is not in this image (rebuild it with deploy/build-image.sh)."
 else
+  # An interrupted earlier try may have left a record saying the overlay is off, and it is only written once.
+  rm -f "$HERE/boot2-status.txt"
   # Records on the next boot whether the overlay really came up (videoloop/boot2-status.txt). Enabled now,
   # while / is still writable, so the enable survives in the overlay's lower layer. Information only.
   systemctl enable videoloop-boot-status.service \
     || echo "WARNING: could not enable videoloop-boot-status.service; boot2-status.txt will not be written."
   status "Switching on the read-only overlay..."
+  # The next boot can be read-only from here on, so everything done so far must be on the card first.
+  sync
   # get_overlay_conf prints 0 when the overlay is configured on (raspi-config's 0 = enabled convention).
   if raspi-config nonint enable_overlayfs && [ "$(raspi-config nonint get_overlay_conf)" = 0 ]; then
     overlay=yes
@@ -310,18 +337,18 @@ else
   fi
 fi
 
-restarting=no
+# ----- Last setup step -----
+# Without video.mkv the setup never runs again, so everything before this must be on the card first. It also frees the
+# boot partition for firmware and kernel updates. The small files stay as a record of this card's settings.
+sync
+rm -f "$HERE/video.mkv"
+sync
+
 if [ "$overlay" = yes ]; then
-  # Restart once for the overlay, but not from here: rebooting inside cloud-init would rerun this script. A
-  # transient unit waits for cloud-init to finish (timeout 600 s = 10 min), then restarts.
-  if systemd-run --unit=videoloop-overlay-reboot --description="Video Loop: restart to switch on the read-only overlay" \
-      /bin/sh -c 'timeout 600 cloud-init status --wait >/dev/null 2>&1; sync; systemctl reboot'; then
-    restarting=yes
-    echo "Restart scheduled for when cloud-init has finished; the video starts after it."
-    splash_status videoloop-restarting
-  else
-    echo "WARNING: could not schedule the restart; the read-only overlay starts at the next power-on."
-  fi
+  # Restart once for the overlay, at the end of the EXIT trap (write_diagnostics).
+  restarting=yes
+  echo "Restarting when this script ends; the video starts after it."
+  splash_status videoloop-restarting
 fi
 
 # ----- Start the player -----

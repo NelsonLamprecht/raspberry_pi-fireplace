@@ -84,10 +84,9 @@ public class BootPartitionTests : IDisposable
         Assert.Contains("lock_passwd: true", userData);
         Assert.Contains("- \"ssh-ed25519 AAAAkey me@pc\"", userData);
 
-        // The first-boot script is the one baked into the image, given the payload folder; nothing is run from
-        // the boot partition.
-        Assert.Contains("exec bash /opt/videoloop/firstboot.sh /boot/firmware/videoloop", userData);
-        Assert.DoesNotContain("/boot/firmware/videoloop/firstboot.sh", userData);
+        // The image's videoloop-setup.service sets up the card; cloud-init only reports an image without it.
+        Assert.Contains("if [ -f /etc/systemd/system/videoloop-setup.service ]; then exit 0; fi;", userData);
+        Assert.DoesNotContain("firstboot.sh", userData);
 
         // The wizard is masked on the kernel command line instead (see below); anything cloud-init does about it
         // runs too late and printed a red FAILED line on a real Pi.
