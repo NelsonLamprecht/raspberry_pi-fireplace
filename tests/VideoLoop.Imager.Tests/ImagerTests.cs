@@ -123,7 +123,7 @@ public class BootPartitionTests : IDisposable
     }
 
     [Fact]
-    public void WizardIsMaskedOnTheKernelCommandLineEvenWithoutQuietBootAndOnlyOnce()
+    public void WizardIsMaskedOnTheKernelCommandLineEvenWithoutQuietBoot()
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
         File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\r\n");
@@ -133,8 +133,6 @@ public class BootPartitionTests : IDisposable
         var answers = new CardAnswers("pi", null, [], null);
         var payload = new Payload([], appSettings);
 
-        // Twice, as when a card is prepared again: the option must not be repeated.
-        BootPartition.Prepare(root, settings, answers, payload);
         BootPartition.Prepare(root, settings, answers, payload);
 
         Assert.Equal(
@@ -143,7 +141,15 @@ public class BootPartitionTests : IDisposable
     }
 
     [Fact]
-    public void ReadOnlyOverlayIsOnByDefaultAndTheOptOutFileFollowsTheLatestChoice()
+    public void ReadOnlyOverlayIsOnByDefault()
+    {
+        Assert.True(new ImagerSettings().ReadOnlyOverlay);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheOverlayOptOutFileIsOnlyWrittenWithTheOverlayOff(bool overlay)
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
         File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
@@ -153,19 +159,15 @@ public class BootPartitionTests : IDisposable
         var payload = new Payload([], appSettings);
         var marker = Path.Combine(root, "videoloop", BootPartition.NoOverlayFile);
 
-        // Default: no marker, so firstboot.sh switches the overlay on.
-        Assert.True(new ImagerSettings().ReadOnlyOverlay);
-        BootPartition.Prepare(root, new ImagerSettings(), answers, payload);
-        Assert.False(File.Exists(marker));
+        BootPartition.Prepare(root, new ImagerSettings { ReadOnlyOverlay = overlay }, answers, payload);
 
-        // Opted out: the marker is written, with Linux line endings like every text file on the card.
-        BootPartition.Prepare(root, new ImagerSettings { ReadOnlyOverlay = false }, answers, payload);
-        Assert.True(File.Exists(marker));
-        Assert.DoesNotContain("\r", File.ReadAllText(marker));
-
-        // Prepared again with the overlay on: the old marker must not linger.
-        BootPartition.Prepare(root, new ImagerSettings(), answers, payload);
-        Assert.False(File.Exists(marker));
+        // Without the marker firstboot.sh switches the overlay on.
+        Assert.Equal(!overlay, File.Exists(marker));
+        if (!overlay)
+        {
+            // Linux line endings, like every text file on the card.
+            Assert.DoesNotContain("\r", File.ReadAllText(marker));
+        }
     }
 }
 

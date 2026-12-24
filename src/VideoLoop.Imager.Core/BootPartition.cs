@@ -59,28 +59,16 @@ public static class BootPartition
         WriteText(Path.Combine(folder, "appsettings.json"), AppSettings(payload.HostAppSettings, s));
         WriteText(Path.Combine(folder, "asound.conf"), AsoundConf(s));
 
-        // firstboot.sh switches on the read-only overlay unless this file is there. Removed again when the
-        // setting is on, so a card prepared twice follows the latest choice.
-        var noOverlay = Path.Combine(folder, NoOverlayFile);
-        if (s.ReadOnlyOverlay)
+        // firstboot.sh switches on the read-only overlay unless this file is there.
+        if (!s.ReadOnlyOverlay)
         {
-            File.Delete(noOverlay);
-        }
-        else
-        {
-            WriteText(noOverlay, "Present: Video Loop's first boot leaves the root file system writable (no read-only overlay).\nDelete this file before the first boot to switch the overlay on.\n");
+            WriteText(Path.Combine(folder, NoOverlayFile), "Present: Video Loop's first boot leaves the root file system writable (no read-only overlay).\nDelete this file before the first boot to switch the overlay on.\n");
         }
 
-        // Read at every boot by fan-selftest.sh, so it can also be deleted or added later on a PC. Removed when the
-        // setting is on, like the overlay marker.
-        var noFanSelfTest = Path.Combine(folder, NoFanSelfTestFile);
-        if (s.FanSelfTest)
+        // Read at every boot by fan-selftest.sh, so it can also be deleted or added later on a PC.
+        if (!s.FanSelfTest)
         {
-            File.Delete(noFanSelfTest);
-        }
-        else
-        {
-            WriteText(noFanSelfTest, "Present: Video Loop does not spin the fan for 5 s at boot (fan self-test off).\nDelete this file to switch the test on again.\n");
+            WriteText(Path.Combine(folder, NoFanSelfTestFile), "Present: Video Loop does not spin the fan for 5 s at boot (fan self-test off).\nDelete this file to switch the test on again.\n");
         }
 
         WriteText(Path.Combine(root, "user-data"), CloudInit.UserData(s, answers));
@@ -147,17 +135,10 @@ public static class BootPartition
     /// </summary>
     private static void ApplyBootOptions(string root, ImagerSettings s)
     {
-        // Settings under [all] apply to every Pi model, whatever section the file ended in. The imager's blocks are
-        // taken out first and put back last, in the order auto-detect, boot options, shutdown, fan, so a card prepared
-        // twice still has exactly one of each, at the end.
+        // Settings under [all] apply to every Pi model, whatever section the file ended in. The imager's blocks go at
+        // the end, in the order auto-detect, boot options, shutdown, fan.
         var path = Path.Combine(root, "config.txt");
-        var text = WithoutLegacyBootOptions(File.ReadAllText(path));
-        text = WithoutBlock(text, AutoDetectBlockStart, AutoDetectBlockEnd, null);
-        text = WithoutSettings(text, AutoDetectKeys);
-        text = WithoutBlock(text, BootOptionsBlockStart, BootOptionsBlockEnd, null);
-        text = WithoutBlock(text, FanBlockStart, FanBlockEnd, s.FanControl ? FanOverlay : null);
-        text = WithoutBlock(text, ShutdownBlockStart, ShutdownBlockEnd, s.ShutdownButton ? ShutdownOverlay : null);
-        text = text.TrimEnd('\n') + "\n";
+        var text = WithoutSettings(File.ReadAllText(path), AutoDetectKeys).TrimEnd('\n') + "\n";
         text += "\n" + AutoDetectBlock();
         var bootOptions = BootOptionsBlock(s);
         if (bootOptions is not null)
@@ -191,18 +172,10 @@ public static class BootPartition
             options.AddRange(["splash", "plymouth.ignore-serial-consoles"]);
         }
 
-        // cmdline.txt must stay one line; an option already there (a card prepared twice) is not added again.
+        // cmdline.txt must stay one line.
         var cmdlinePath = Path.Combine(root, "cmdline.txt");
         var line = File.ReadAllText(cmdlinePath).ReplaceLineEndings(" ").Trim();
-        foreach (var option in options)
-        {
-            if (!line.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(option))
-            {
-                line += " " + option;
-            }
-        }
-
-        WriteText(cmdlinePath, line + "\n");
+        WriteText(cmdlinePath, $"{line} {string.Join(' ', options)}\n");
     }
 
     /// <summary>First line of the imager's camera / display auto-detect block in config.txt.</summary>
@@ -220,12 +193,6 @@ public static class BootPartition
     /// <summary>Last line of the imager's quiet boot / Bluetooth block in config.txt.</summary>
     public const string BootOptionsBlockEnd = "# videoloop: end boot options";
 
-    /// <summary>Header of the unmarked section earlier imager versions appended on every run.</summary>
-    private const string LegacyBootOptionsHeader = "# Added by the Video Loop imager";
-
-    /// <summary>The only lines earlier imager versions wrote under <see cref="LegacyBootOptionsHeader"/>.</summary>
-    private static readonly string[] LegacyBootOptionLines = ["disable_splash=1", "dtoverlay=disable-bt"];
-
     /// <summary>First line of the imager's fan block in config.txt.</summary>
     public const string FanBlockStart = "# videoloop: fan control";
 
@@ -238,10 +205,6 @@ public static class BootPartition
     /// <summary>Last line of the imager's shutdown button block in config.txt.</summary>
     public const string ShutdownBlockEnd = "# videoloop: end shutdown button";
 
-    private const string FanOverlay = "gpio-fan";
-
-    private const string ShutdownOverlay = "gpio-shutdown";
-
     /// <summary>
     /// The fan block for config.txt: the firmware's gpio-fan overlay switches the pin high above the temperature
     /// and low again 10 °C below it.
@@ -250,7 +213,7 @@ public static class BootPartition
     {
         // The overlay takes the temperature in millidegrees Celsius (70 °C = 70000).
         var milliDegrees = s.FanOnTemperatureC * 1000;
-        return $"{FanBlockStart}\n[all]\ndtoverlay={FanOverlay},gpiopin={s.FanGpioPin},temp={milliDegrees}\n{FanBlockEnd}\n";
+        return $"{FanBlockStart}\n[all]\ndtoverlay=gpio-fan,gpiopin={s.FanGpioPin},temp={milliDegrees}\n{FanBlockEnd}\n";
     }
 
     /// <summary>
@@ -293,85 +256,7 @@ public static class BootPartition
     /// </summary>
     internal static string ShutdownBlock(ImagerSettings s)
     {
-        return $"{ShutdownBlockStart}\n[all]\ndtoverlay={ShutdownOverlay},gpio_pin={s.ShutdownButtonGpioPin}\n{ShutdownBlockEnd}\n";
-    }
-
-    /// <summary>
-    /// config.txt with Linux line endings and without the imager's block between <paramref name="start"/> and
-    /// <paramref name="end"/> from an earlier run. With <paramref name="replacedOverlay"/>, other dtoverlay lines
-    /// for that overlay go too, so the new block replaces them instead of adding a second one.
-    /// </summary>
-    internal static string WithoutBlock(string config, string start, string end, string? replacedOverlay)
-    {
-        var kept = new List<string>();
-        var inBlock = false;
-        foreach (var line in config.ReplaceLineEndings("\n").Split('\n'))
-        {
-            var trimmed = line.Trim();
-            if (trimmed == start)
-            {
-                inBlock = true;
-                continue;
-            }
-
-            if (inBlock)
-            {
-                if (trimmed == end)
-                {
-                    inBlock = false;
-                }
-
-                continue;
-            }
-
-            if (replacedOverlay is not null && IsOverlayLine(trimmed, replacedOverlay))
-            {
-                continue;
-            }
-
-            kept.Add(line);
-        }
-
-        return string.Join("\n", kept);
-    }
-
-    /// <summary>
-    /// config.txt without the unmarked sections earlier imager versions appended on every run: the header line, the
-    /// "[all]" right after it and the known lines that follow. The same lines anywhere else are left alone.
-    /// </summary>
-    internal static string WithoutLegacyBootOptions(string config)
-    {
-        var lines = config.ReplaceLineEndings("\n").Split('\n');
-        var kept = new List<string>();
-        var i = 0;
-        while (i < lines.Length)
-        {
-            if (lines[i].Trim() != LegacyBootOptionsHeader)
-            {
-                kept.Add(lines[i]);
-                i++;
-                continue;
-            }
-
-            // The old section started with a blank line; drop it too so no gap is left behind.
-            if (kept.Count > 0 && kept[^1].Trim().Length == 0)
-            {
-                kept.RemoveAt(kept.Count - 1);
-            }
-
-            i++;
-            if (i < lines.Length && lines[i].Trim() == "[all]")
-            {
-                i++;
-            }
-
-            while (i < lines.Length && LegacyBootOptionLines.Contains(lines[i].Trim()))
-            {
-                i++;
-            }
-        }
-
-        return string.Join("\n", kept);
+        return $"{ShutdownBlockStart}\n[all]\ndtoverlay=gpio-shutdown,gpio_pin={s.ShutdownButtonGpioPin}\n{ShutdownBlockEnd}\n";
     }
 
     /// <summary>
@@ -383,13 +268,6 @@ public static class BootPartition
         // Text before the first "=" is the key.
         var kept = config.ReplaceLineEndings("\n").Split('\n').Where(line => !keys.Contains(line.Split('=')[0].Trim()));
         return string.Join("\n", kept);
-    }
-
-    /// <summary>True for "dtoverlay=&lt;overlay&gt;" with or without parameters (",gpiopin=..."), not for longer names.</summary>
-    private static bool IsOverlayLine(string trimmed, string overlay)
-    {
-        var compact = trimmed.Replace(" ", "", StringComparison.Ordinal);
-        return compact == $"dtoverlay={overlay}" || compact.StartsWith($"dtoverlay={overlay},", StringComparison.Ordinal);
     }
 
     /// <summary>

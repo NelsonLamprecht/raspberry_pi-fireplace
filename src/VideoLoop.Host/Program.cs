@@ -18,7 +18,7 @@ builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<Play
 // cuts (the journal is kept in RAM). See EventLog.
 builder.Services.AddSingleton<EventLog>();
 
-// One record per start in the log: host version, image commit, settings, and the video's size and SHA-256.
+// One record per start in the log: host version, image commit, settings, and the video's size.
 builder.Services.AddHostedService<StartupReport>();
 builder.Services.AddHostedService<MpvSupervisor>();
 

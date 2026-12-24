@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 
@@ -7,22 +6,14 @@ namespace VideoLoop.Host;
 
 /// <summary>
 /// Writes one record per start to the log (journalctl -u videoloop): which build of the host is running, which
-/// image it came in, the settings in effect, and the video's size and SHA-256. Together with the card's
-/// /opt/videoloop/provenance.json and image-manifest.txt this ties a running player to exactly what it plays.
-///
-/// The video's SHA-256 needs the whole file read (often ~1 GB) from the SD card that mpv also loads from, so it is
-/// worked out in the background a minute after the start; playback never waits for it.
+/// image it came in, the settings in effect, and the video's size. Together with the card's
+/// /opt/videoloop/provenance.json (which has the video's SHA-256) and image-manifest.txt this ties a running player
+/// to exactly what it plays.
 /// </summary>
 internal sealed class StartupReport : BackgroundService
 {
     /// <summary>The image manifest that deploy/build-image.sh writes; its "commit:" line names the image's source.</summary>
     private const string ImageManifestPath = "/opt/videoloop/image-manifest.txt";
-
-    /// <summary>1 MiB reads: few calls for the hash, small enough not to starve mpv reading the same card.</summary>
-    private const int ReadBufferBytes = 1024 * 1024;
-
-    /// <summary>Leaves the SD card to mpv at the start; by then the video is normally playing.</summary>
-    private static readonly TimeSpan HashDelay = TimeSpan.FromSeconds(60);
 
     private readonly ILogger<StartupReport> _log;
     private readonly PlayerOptions _o;
@@ -33,7 +24,7 @@ internal sealed class StartupReport : BackgroundService
         _o = options.Value;
     }
 
-    protected override async Task ExecuteAsync(CancellationToken stop)
+    protected override Task ExecuteAsync(CancellationToken stop)
     {
         _log.LogInformation("Video Loop host {Version} starting. Image: {ImageCommit}.", HostVersion(), ImageCommit());
 
@@ -44,25 +35,20 @@ internal sealed class StartupReport : BackgroundService
         {
             // The supervisor reports this too, on every attempt; here it is only part of the start record.
             _log.LogWarning("Video {Path}: not found.", _o.VideoPath);
-            return;
+            return Task.CompletedTask;
         }
 
         try
         {
-            // Let the video start first; the hash is information, not a precondition.
-            await Task.Delay(HashDelay, stop);
-            var size = new FileInfo(_o.VideoPath).Length;
-            var sha = await Task.Run(() => Sha256Async(_o.VideoPath, stop), stop);
-            _log.LogInformation("Video {Path}: {Size} bytes, SHA-256 {Sha256}.", _o.VideoPath, size, sha);
-        }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested)
-        {
-            // Shutting down before the hash was finished (or started): nothing to report.
+            _log.LogInformation("Video {Path}: {Size} bytes.", _o.VideoPath, new FileInfo(_o.VideoPath).Length);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            _log.LogWarning("Video {Path}: could not be read to work out its SHA-256: {Message}", _o.VideoPath, e.Message);
+            // Only information: an exception here would stop the host, and the video with it.
+            _log.LogWarning("Video {Path}: could not read its size: {Message}", _o.VideoPath, e.Message);
         }
+
+        return Task.CompletedTask;
     }
 
     /// <summary>The host's version and commit ("0.1.0+&lt;commit&gt;", stamped by Directory.Build.props).</summary>
@@ -84,11 +70,5 @@ internal sealed class StartupReport : BackgroundService
             // Normal when running by hand on a PC, or on a Pi set up with install.sh rather than the image.
             return $"no {ImageManifestPath}";
         }
-    }
-
-    private static async Task<string> Sha256Async(string path, CancellationToken stop)
-    {
-        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, ReadBufferBytes, FileOptions.SequentialScan | FileOptions.Asynchronous);
-        return Convert.ToHexStringLower(await SHA256.HashDataAsync(stream, stop));
     }
 }
