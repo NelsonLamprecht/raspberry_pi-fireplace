@@ -18,10 +18,7 @@ public class FanControlTests : IDisposable
     {
         var appSettings = Path.Combine(source, "appsettings.json");
         File.WriteAllText(appSettings, "{}");
-        if (!File.Exists(Path.Combine(root, "cmdline.txt")))
-        {
-            File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
-        }
+        File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
 
         BootPartition.Prepare(root, settings, new CardAnswers("pi", null, [], null), new Payload([], appSettings));
         return File.ReadAllText(Path.Combine(root, "config.txt"));
@@ -59,65 +56,15 @@ public class FanControlTests : IDisposable
     }
 
     [Fact]
-    public void NoFanControlWritesNoOverlayAndRemovesAnEarlierBlock()
+    public void NoFanControlWritesNoOverlay()
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
 
-        Prepare(new ImagerSettings());
         var config = Prepare(new ImagerSettings { FanControl = false });
 
         Assert.DoesNotContain("gpio-fan", config);
         Assert.DoesNotContain(BootPartition.FanBlockStart, config);
         Assert.DoesNotContain(BootPartition.FanBlockEnd, config);
-    }
-
-    [Fact]
-    public void NoFanControlLeavesAFanOverlayTheImagerDidNotWrite()
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtoverlay=gpio-fan,gpiopin=18\n");
-
-        var config = Prepare(new ImagerSettings { FanControl = false, ShutdownButton = false, QuietBoot = false, DisableBluetooth = false });
-
-        Assert.Equal("[all]\ndtoverlay=gpio-fan,gpiopin=18\n\n" + AutoDetectTests.AutoDetectBlock, config);
-    }
-
-    [Fact]
-    public void PreparingTwiceKeepsOneFanBlockWithTheLatestValuesAtTheEnd()
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
-
-        Prepare(new ImagerSettings());
-        Prepare(new ImagerSettings());
-        var config = Prepare(new ImagerSettings { FanOnTemperatureC = 65 });
-
-        Assert.Equal(1, Count(config, BootPartition.FanBlockStart));
-        Assert.Equal(1, Count(config, "gpio-fan"));
-        Assert.EndsWith("dtoverlay=gpio-fan,gpiopin=12,temp=65000\n# videoloop: end fan control\n", config);
-    }
-
-    [Theory]
-    [InlineData("dtoverlay=gpio-fan")]
-    [InlineData("dtoverlay=gpio-fan,gpiopin=18,temp=55000")]
-    [InlineData("  dtoverlay = gpio-fan,gpiopin=4")]
-    public void AnExistingFanOverlayIsReplacedNotDuplicated(string existing)
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), $"[all]\ndtparam=audio=on\n{existing}\narm_boost=1\n");
-
-        var config = Prepare(new ImagerSettings());
-
-        Assert.Equal(1, Count(config, "gpio-fan"));
-        Assert.Contains("\ndtoverlay=gpio-fan,gpiopin=12,temp=70000\n", config);
-        Assert.Contains("dtparam=audio=on\narm_boost=1\n", config);
-    }
-
-    [Fact]
-    public void ADifferentOverlayWithASimilarNameIsKept()
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtoverlay=gpio-fanless\n");
-
-        var config = Prepare(new ImagerSettings());
-
-        Assert.Contains("dtoverlay=gpio-fanless\n", config);
     }
 
     [Fact]

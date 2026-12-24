@@ -11,6 +11,7 @@ Everything else is optional.
 - Do only what was asked. Suggest extras in one sentence; don't build them.
 - Prefer removing or changing something over adding a new setting, service, script or file.
 - If a feature isn't needed to play the video, a failure in it must never stop or delay the video.
+- Keep the fan self-test at every boot. Its 5 seconds before the video are intended; if the test fails, the video must still start.
 - Keep it generic: nothing tied to one video or theme.
 
 ## When something breaks

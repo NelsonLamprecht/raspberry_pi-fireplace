@@ -1,7 +1,7 @@
 <Solution>
   <Folder Name="/docs/">
-    <File Path="docs/VIDEO.md" />
-    <File Path="docs/IMAGER.md" />
+    <File Path="docs/GUIDE.md" />
+    <File Path="docs/BUILDING.md" />
   </Folder>
   <Folder Name="/Solution Items/">
     <File Path="README.md" />
@@ -17,10 +17,7 @@
   <Folder Name="/deploy/">
     <File Path="deploy/asound.conf" />
     <File Path="deploy/videoloop.service" />
-    <File Path="deploy/install.sh" />
     <File Path="deploy/firstboot.sh" />
-    <File Path="deploy/publish.sh" />
-    <File Path="deploy/publish.ps1" />
     <File Path="deploy/build-image.sh" />
     <File Path="deploy/base-image.env" />
     <File Path="deploy/boot-status.sh" />

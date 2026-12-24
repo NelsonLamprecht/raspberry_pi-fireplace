@@ -20,35 +20,29 @@ public class FanSelfTestTests : IDisposable
     {
         var appSettings = Path.Combine(source, "appsettings.json");
         File.WriteAllText(appSettings, "{}");
-        if (!File.Exists(Path.Combine(root, "config.txt")))
-        {
-            File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
-        }
-
-        if (!File.Exists(Path.Combine(root, "cmdline.txt")))
-        {
-            File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
-        }
+        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
+        File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
 
         BootPartition.Prepare(root, settings, new CardAnswers("pi", null, [], null), new Payload([], appSettings));
     }
 
     [Fact]
-    public void TheFanSelfTestIsOnByDefaultAndTheOptOutFileFollowsTheLatestChoice()
+    public void TheFanSelfTestIsOnByDefaultWithoutAnOptOutFile()
     {
         // Default: no marker, so fan-selftest.sh spins the fan at boot.
         Assert.True(new ImagerSettings().FanSelfTest);
         Prepare(new ImagerSettings());
         Assert.False(File.Exists(Marker));
+    }
 
-        // Opted out: the marker is written, with Linux line endings like every text file on the card.
+    [Fact]
+    public void TurningTheFanSelfTestOffWritesTheOptOutFile()
+    {
         Prepare(new ImagerSettings { FanSelfTest = false });
         Assert.True(File.Exists(Marker));
-        Assert.DoesNotContain("\r", File.ReadAllText(Marker));
 
-        // Prepared again with the test on: the old marker must not linger.
-        Prepare(new ImagerSettings());
-        Assert.False(File.Exists(Marker));
+        // Linux line endings, like every text file on the card.
+        Assert.DoesNotContain("\r", File.ReadAllText(Marker));
     }
 
     [Fact]

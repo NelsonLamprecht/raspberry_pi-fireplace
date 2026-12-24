@@ -211,12 +211,9 @@ public class DiagnosticsValidatorTests
     }
 
     [Fact]
-    public void ATinyLimitIsRefused()
+    public void ZeroIsAccepted()
     {
-        var result = new PlayerOptionsValidator().Validate(null, new PlayerOptions { DiagnosticsLogMaxBytes = 4095 });
-
-        Assert.True(result.Failed);
-        Assert.Contains("DiagnosticsLogMaxBytes", result.FailureMessage);
+        Assert.True(new PlayerOptionsValidator().Validate(null, new PlayerOptions { DiagnosticsIntervalSeconds = 0 }).Succeeded);
     }
 }
 
@@ -225,7 +222,7 @@ public class DiagnosticsReporterTests : IDisposable
 {
     private readonly string folder = Directory.CreateTempSubdirectory("diag-").FullName;
 
-    private string LogPath => Path.Combine(folder, "diagnostics.log");
+    private string LogPath => Path.Combine(folder, "events.log");
 
     private string SysRoot => Path.Combine(folder, "sys");
 
@@ -260,11 +257,11 @@ public class DiagnosticsReporterTests : IDisposable
         return path;
     }
 
-    private DiagnosticsReporter Reporter(string? vcgencmd = null, string? logPath = null)
+    private DiagnosticsReporter Reporter(string? vcgencmd = null, string? logPath = null, double interval = 300, EventLog? log = null)
     {
         // 10 s: a test that waits out more than one mpv timeout would clearly show.
-        var options = new PlayerOptions { SocketPath = SocketPath, ReplyTimeoutSeconds = 10 };
-        var log = new EventLog(NullLogger.Instance, logPath ?? LogPath, 4096, null, "boot");
+        var options = new PlayerOptions { SocketPath = SocketPath, ReplyTimeoutSeconds = 10, DiagnosticsIntervalSeconds = interval };
+        log ??= new EventLog(NullLogger.Instance, logPath ?? LogPath, 4096, null, "boot");
         return new DiagnosticsReporter(NullLogger.Instance, options, log, SysRoot, vcgencmd ?? Path.Combine(folder, "missing"));
     }
 
@@ -307,6 +304,23 @@ public class DiagnosticsReporterTests : IDisposable
         await reporter.WriteLineAsync(CancellationToken.None);
 
         Assert.EndsWith("s playback mpv=not-answering cpu=48.7C arm=600MHz max=1200MHz throttled=? fan=none\n", File.ReadAllText(LogPath));
+    }
+
+    [Fact]
+    public async Task EventsAndPlaybackLinesShareOneFile()
+    {
+        using var log = new EventLog(NullLogger.Instance, LogPath, 4096, null, "boot");
+        using var reporter = Reporter(log: log);
+
+        log.Write("mpv-started", "pid=812");
+        await reporter.WriteLineAsync(CancellationToken.None);
+        log.Write("mpv-exited");
+
+        Assert.Collection(
+            File.ReadAllLines(LogPath),
+            line => Assert.EndsWith(" mpv-started pid=812", line),
+            line => Assert.Contains(" playback mpv=not-answering ", line),
+            line => Assert.EndsWith(" mpv-exited", line));
     }
 
     [Fact]
@@ -375,9 +389,14 @@ public class DiagnosticsReporterTests : IDisposable
         await on.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.True(on.ExecuteTask!.IsCompleted);
 
-        using var off = Reporter(logPath: "");
-        await off.StartAsync(CancellationToken.None);
-        await off.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        using var noFile = Reporter(logPath: "");
+        await noFile.StartAsync(CancellationToken.None);
+        await noFile.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using var noInterval = Reporter(interval: 0);
+        await noInterval.StartAsync(CancellationToken.None);
+        await noInterval.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(File.Exists(LogPath));
     }
 
     /// <summary>Answers get_property on a unix socket the way mpv does, one connection per question.</summary>

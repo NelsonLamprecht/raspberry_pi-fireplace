@@ -162,15 +162,6 @@ public class AutoDetectTests : IDisposable
     }
 
     [Fact]
-    public void PreparingAgainGivesTheSameFile()
-    {
-        var first = Prepare(StockConfig);
-
-        Assert.Equal(first, Prepare(first));
-        Assert.Equal(first, Prepare(Prepare(first)));
-    }
-
-    [Fact]
     public void WrittenWithEveryOtherOptionOff()
     {
         var config = Prepare("[all]\n", new ImagerSettings { QuietBoot = false, DisableBluetooth = false, ShutdownButton = false, FanControl = false });

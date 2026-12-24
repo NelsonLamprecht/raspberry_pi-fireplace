@@ -7,9 +7,9 @@ using Microsoft.Extensions.Options;
 namespace VideoLoop.Host;
 
 /// <summary>
-/// While the video plays, appends one line every few minutes to a small file on the boot partition (diagnostics.log,
-/// see <see cref="PlayerOptions.DiagnosticsLogPath"/>): is the video decoded by the hardware, is playback smooth,
-/// how warm and how fast is the Pi. File handling and the start of each line are <see cref="EventLog"/>'s.
+/// While the video plays, appends one line every few minutes to events.log (see <see cref="EventLog"/>, which adds
+/// the start of each line): is the video decoded by the hardware, is playback smooth, how warm and how fast is the
+/// Pi. How often: <see cref="PlayerOptions.DiagnosticsIntervalSeconds"/>.
 ///
 ///   ... playback decode=hardware hwdec=v4l2m2m-copy codec=h264 size=1920x1080 fps=60 display=60Hz dropped=12(+3)
 ///       decoder-dropped=0(+0) delayed=4(+1) cpu=61.2C arm=1500MHz max=1500MHz throttled=0x0 fan=on
@@ -19,11 +19,6 @@ namespace VideoLoop.Host;
 /// </summary>
 internal sealed class DiagnosticsReporter : BackgroundService
 {
-    /// <summary>The names videoloop.service gives the two files in its OpenFile= lines.</summary>
-    public const string CurrentFdName = "videoloop-diagnostics";
-
-    public const string OldFdName = "videoloop-diagnostics-old";
-
     /// <summary>Where raspi-utils-core puts vcgencmd, which asks the Pi's firmware for clocks and throttling.</summary>
     private const string DefaultVcgencmdPath = "/usr/bin/vcgencmd";
 
@@ -52,8 +47,8 @@ internal sealed class DiagnosticsReporter : BackgroundService
 
     private readonly FrameCounters _counters = new();
 
-    public DiagnosticsReporter(ILogger<DiagnosticsReporter> log, IOptions<PlayerOptions> options)
-        : this(log, options.Value, new EventLog(log, options.Value.DiagnosticsLogPath, options.Value.DiagnosticsLogMaxBytes, "diagnostics log", CurrentFdName, OldFdName))
+    public DiagnosticsReporter(ILogger<DiagnosticsReporter> log, IOptions<PlayerOptions> options, EventLog file)
+        : this(log, options.Value, file)
     {
     }
 
@@ -75,7 +70,8 @@ internal sealed class DiagnosticsReporter : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
-        if (!_file.Enabled)
+        // 0 = no playback lines.
+        if (!_file.Enabled || _o.DiagnosticsIntervalSeconds == 0)
         {
             return;
         }
@@ -391,11 +387,5 @@ internal sealed class DiagnosticsReporter : BackgroundService
             // Timed out, not installed or not allowed (Win32Exception), or gone between the check and the kill.
             return null;
         }
-    }
-
-    public override void Dispose()
-    {
-        _file.Dispose();
-        base.Dispose();
     }
 }

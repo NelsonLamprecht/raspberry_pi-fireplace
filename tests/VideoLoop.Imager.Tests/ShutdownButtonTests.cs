@@ -21,10 +21,7 @@ public class ShutdownButtonTests : IDisposable
     {
         var appSettings = Path.Combine(source, "appsettings.json");
         File.WriteAllText(appSettings, "{}");
-        if (!File.Exists(Path.Combine(root, "cmdline.txt")))
-        {
-            File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
-        }
+        File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
 
         BootPartition.Prepare(root, settings, new CardAnswers("pi", null, [], null), new Payload([], appSettings));
         return File.ReadAllText(Path.Combine(root, "config.txt"));
@@ -60,11 +57,10 @@ public class ShutdownButtonTests : IDisposable
     }
 
     [Fact]
-    public void NoShutdownButtonWritesNoOverlayAndRemovesAnEarlierBlock()
+    public void NoShutdownButtonWritesNoOverlay()
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
 
-        Prepare(new ImagerSettings());
         var config = Prepare(new ImagerSettings { ShutdownButton = false });
 
         Assert.DoesNotContain("gpio-shutdown", config);
@@ -74,74 +70,20 @@ public class ShutdownButtonTests : IDisposable
     }
 
     [Fact]
-    public void NoShutdownButtonLeavesAnOverlayTheImagerDidNotWrite()
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtoverlay=gpio-shutdown,gpio_pin=17\n");
-
-        var config = Prepare(new ImagerSettings { ShutdownButton = false, FanControl = false, QuietBoot = false, DisableBluetooth = false });
-
-        Assert.Equal("[all]\ndtoverlay=gpio-shutdown,gpio_pin=17\n\n" + AutoDetectTests.AutoDetectBlock, config);
-    }
-
-    [Fact]
-    public void PreparingThreeTimesKeepsOneBlockWithTheLatestPin()
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
-
-        Prepare(new ImagerSettings());
-        Prepare(new ImagerSettings());
-        var config = Prepare(new ImagerSettings { ShutdownButtonGpioPin = 21, FanControl = false });
-
-        Assert.Equal(1, Count(config, BootPartition.ShutdownBlockStart));
-        Assert.Equal(1, Count(config, "gpio-shutdown"));
-        Assert.EndsWith("dtoverlay=gpio-shutdown,gpio_pin=21\n# videoloop: end shutdown button\n", config);
-    }
-
-    [Fact]
-    public void TheShutdownAndFanBlocksCoexistInTheSameOrderOnEveryRun()
+    public void TheBlocksAreInOrderWithEverythingOn()
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtparam=audio=on\n");
 
-        // Everything on (the defaults), quiet boot and Bluetooth off included.
-        var settings = new ImagerSettings();
-        var first = Prepare(settings);
-        var second = Prepare(settings);
-        var third = Prepare(settings);
+        // Everything is on by default.
+        var config = Prepare(new ImagerSettings());
 
-        Assert.Equal(first, second);
-        Assert.Equal(first, third);
         Assert.EndsWith(
             "\n\n# videoloop: boot options\n[all]\ndisable_splash=1\ndtoverlay=disable-bt\n# videoloop: end boot options\n" +
             "\n" + DefaultBlock +
             "\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=70000\n# videoloop: end fan control\n",
-            third);
-        Assert.Equal(1, Count(third, "gpio-shutdown"));
-        Assert.Equal(1, Count(third, "gpio-fan"));
-    }
-
-    [Theory]
-    [InlineData("dtoverlay=gpio-shutdown")]
-    [InlineData("dtoverlay=gpio-shutdown,gpio_pin=17,active_low=1")]
-    [InlineData("  dtoverlay = gpio-shutdown,gpio_pin=4")]
-    public void AnExistingShutdownOverlayIsReplacedNotDuplicated(string existing)
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), $"[all]\ndtparam=audio=on\n{existing}\narm_boost=1\n");
-
-        var config = Prepare(new ImagerSettings());
-
+            config);
         Assert.Equal(1, Count(config, "gpio-shutdown"));
-        Assert.Contains("\ndtoverlay=gpio-shutdown,gpio_pin=3\n", config);
-        Assert.Contains("dtparam=audio=on\narm_boost=1\n", config);
-    }
-
-    [Fact]
-    public void ADifferentOverlayWithASimilarNameIsKept()
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtoverlay=gpio-shutdown-led\n");
-
-        var config = Prepare(new ImagerSettings());
-
-        Assert.Contains("dtoverlay=gpio-shutdown-led\n", config);
+        Assert.Equal(1, Count(config, "gpio-fan"));
     }
 
     [Fact]

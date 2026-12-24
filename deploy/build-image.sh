@@ -464,7 +464,7 @@ for initrd in /boot/firmware/initramfs8 /boot/firmware/initramfs_2712; do
   echo "Checked: the loading screen is in $initrd"
 done
 
-# Same user and groups as install.sh and videoloop.service (User=videoloop, Group=videoloop,
+# Same user and groups as videoloop.service (User=videoloop, Group=videoloop,
 # SupplementaryGroups=video render audio input tty).
 for g in video render audio input tty; do
   in_chroot getent group "$g" >/dev/null || in_chroot groupadd --system "$g"

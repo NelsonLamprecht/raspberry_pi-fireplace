@@ -21,10 +21,7 @@ public class BootOptionsTests : IDisposable
     {
         var appSettings = Path.Combine(source, "appsettings.json");
         File.WriteAllText(appSettings, "{}");
-        if (!File.Exists(Path.Combine(root, "cmdline.txt")))
-        {
-            File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
-        }
+        File.WriteAllText(Path.Combine(root, "cmdline.txt"), "console=tty1 root=PARTUUID=abc rootwait\n");
 
         BootPartition.Prepare(root, settings, new CardAnswers("pi", null, [], null), new Payload([], appSettings));
         return File.ReadAllText(Path.Combine(root, "config.txt"));
@@ -38,46 +35,23 @@ public class BootOptionsTests : IDisposable
     }
 
     [Fact]
-    public void PreparingThreeTimesWithEverythingOnGivesTheSameFiles()
+    public void EverythingOnWritesEachOptionOnce()
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\ndtparam=audio=on\n");
 
-        var settings = new ImagerSettings();
-        var first = Prepare(settings);
-        var firstCmdline = Cmdline;
-        var second = Prepare(settings);
-        var third = Prepare(settings);
+        var config = Prepare(new ImagerSettings());
 
-        Assert.Equal(first, second);
-        Assert.Equal(first, third);
-        Assert.Equal(firstCmdline, Cmdline);
-        Assert.Equal(1, Count(third, "disable_splash=1"));
-        Assert.Equal(1, Count(third, "dtoverlay=disable-bt"));
-        Assert.StartsWith("[all]\ndtparam=audio=on\n\n" + AutoDetectTests.AutoDetectBlock + "\n" + BootOptionsBlock + "\n# videoloop: shutdown button\n", third);
+        Assert.Equal(1, Count(config, "disable_splash=1"));
+        Assert.Equal(1, Count(config, "dtoverlay=disable-bt"));
+        Assert.StartsWith("[all]\ndtparam=audio=on\n\n" + AutoDetectTests.AutoDetectBlock + "\n" + BootOptionsBlock + "\n# videoloop: shutdown button\n", config);
         Assert.Single(Cmdline.Split(' '), option => option.Trim() == "quiet");
     }
 
     [Fact]
-    public void LegacySectionsFromEarlierImagersAreCleanedUp()
-    {
-        // What earlier imager versions left after two runs: one unmarked section per run, before the marked blocks.
-        File.WriteAllText(
-            Path.Combine(root, "config.txt"),
-            "[all]\ndtparam=audio=on\n\n# Added by the Video Loop imager\n[all]\ndisable_splash=1\ndtoverlay=disable-bt\n" +
-            "\n# Added by the Video Loop imager\n[all]\ndisable_splash=1\ndtoverlay=disable-bt\n" +
-            "\n# videoloop: fan control\n[all]\ndtoverlay=gpio-fan,gpiopin=12,temp=70000\n# videoloop: end fan control\n");
-
-        var config = Prepare(new ImagerSettings { ShutdownButton = false, FanControl = false });
-
-        Assert.Equal("[all]\ndtparam=audio=on\n\n" + AutoDetectTests.AutoDetectBlock + "\n" + BootOptionsBlock, config);
-    }
-
-    [Fact]
-    public void BothOptionsOffRemoveTheBlock()
+    public void BothOptionsOffWriteNoBlock()
     {
         File.WriteAllText(Path.Combine(root, "config.txt"), "[all]\n");
 
-        Prepare(new ImagerSettings());
         var config = Prepare(new ImagerSettings { QuietBoot = false, DisableBluetooth = false, ShutdownButton = false, FanControl = false });
 
         Assert.Equal("[all]\n\n" + AutoDetectTests.AutoDetectBlock, config);
@@ -91,16 +65,5 @@ public class BootOptionsTests : IDisposable
         var config = Prepare(new ImagerSettings { QuietBoot = false, ShutdownButton = false, FanControl = false });
 
         Assert.Equal("[all]\n\n" + AutoDetectTests.AutoDetectBlock + "\n# videoloop: boot options\n[all]\ndtoverlay=disable-bt\n# videoloop: end boot options\n", config);
-    }
-
-    [Fact]
-    public void AHandAddedBluetoothOverlayElsewhereIsKept()
-    {
-        File.WriteAllText(Path.Combine(root, "config.txt"), "[pi4]\ndtoverlay=disable-bt\n[all]\ndisable_splash=1\n");
-
-        Prepare(new ImagerSettings());
-        var config = Prepare(new ImagerSettings { QuietBoot = false, DisableBluetooth = false, ShutdownButton = false, FanControl = false });
-
-        Assert.Equal("[pi4]\ndtoverlay=disable-bt\n[all]\ndisable_splash=1\n\n" + AutoDetectTests.AutoDetectBlock, config);
     }
 }

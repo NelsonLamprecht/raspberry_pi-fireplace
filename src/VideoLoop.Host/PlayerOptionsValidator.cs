@@ -9,7 +9,7 @@ namespace VideoLoop.Host;
 /// </summary>
 internal sealed class PlayerOptionsValidator : IValidateOptions<PlayerOptions>
 {
-    /// <summary>4 KB: a few dozen event lines (or a dozen diagnostics lines), the least that is still useful.</summary>
+    /// <summary>4 KB: a few dozen event lines (or a dozen playback lines), the least that is still useful.</summary>
     public const long MinEventsLogBytes = 4096;
 
     /// <summary>Asking more often than every 10 s would only wear the card.</summary>
@@ -74,14 +74,10 @@ internal sealed class PlayerOptionsValidator : IValidateOptions<PlayerOptions>
             problems.Add($"Player:EventsLogMaxBytes must be at least {MinEventsLogBytes} (it is {o.EventsLogMaxBytes}).");
         }
 
-        if (o.DiagnosticsLogMaxBytes < MinEventsLogBytes)
+        // Exactly 0 switches the playback lines off.
+        if (o.DiagnosticsIntervalSeconds != 0 && !(o.DiagnosticsIntervalSeconds >= MinDiagnosticsIntervalSeconds && o.DiagnosticsIntervalSeconds <= MaxDiagnosticsIntervalSeconds))
         {
-            problems.Add($"Player:DiagnosticsLogMaxBytes must be at least {MinEventsLogBytes} (it is {o.DiagnosticsLogMaxBytes}).");
-        }
-
-        if (!(o.DiagnosticsIntervalSeconds >= MinDiagnosticsIntervalSeconds && o.DiagnosticsIntervalSeconds <= MaxDiagnosticsIntervalSeconds))
-        {
-            problems.Add($"Player:DiagnosticsIntervalSeconds must be {MinDiagnosticsIntervalSeconds} to {MaxDiagnosticsIntervalSeconds} (it is {o.DiagnosticsIntervalSeconds}).");
+            problems.Add($"Player:DiagnosticsIntervalSeconds must be 0 (no playback lines) or {MinDiagnosticsIntervalSeconds} to {MaxDiagnosticsIntervalSeconds} (it is {o.DiagnosticsIntervalSeconds}).");
         }
 
         return problems.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(problems);

@@ -12,14 +12,14 @@
 #   - The tests run before the image is built; a failing test stops the build.
 #   - A release is only published for a tag on a commit that is already on main (merged and reviewed), checked
 #     with "git merge-base --is-ancestor". Protect the image-v* tags themselves with a tag ruleset (see
-#     docs/IMAGER.md, "Who can publish an image").
+#     docs/BUILDING.md).
 #   - A release that already has files is never overwritten: publishing fails instead, so the image behind a tag
 #     never changes once published. Delete the release (or use a new tag) to publish again on purpose.
 #   - The build job runs with a read-only token; only the small release job, which runs no build code, can write.
 #   - Every image is published with <image>.manifest.txt: commit, base image, package list, uncompressed size and
 #     SHA-256 (see deploy/build-image.sh).
 #   - The release job attests the image and manifest, so "gh attestation verify <file> --repo <owner>/<repo>"
-#     proves this workflow built them (see docs/IMAGER.md).
+#     proves this workflow built them (see docs/BUILDING.md).
 #   - The base Raspberry Pi OS image is the latest one in Raspberry Pi's OS list, looked up during the build,
 #     unless deploy/base-image.env pins one (URL and SHA-256). Either way it is downloaded and checked against
 #     its SHA-256, recorded in the manifest, and published as <image>.base-image.env: copy that file over
@@ -99,7 +99,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends jq xz-utils e2fsprogs fdisk curl
 
-      # Same command as deploy/publish.sh; the project file makes -r linux-arm64 a self-contained single file.
+      # The project file makes -r linux-arm64 a self-contained single file.
       - name: Publish the host program
         run: dotnet publish src/VideoLoop.Host -c Release -r linux-arm64 -o artifacts/pi
 
