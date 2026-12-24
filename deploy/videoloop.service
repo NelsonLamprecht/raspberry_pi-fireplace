@@ -45,9 +45,6 @@ RestartSec=3
 # "graceful": a missing file is skipped instead of failing the service; "append": writes go to the end.
 OpenFile=/boot/firmware/videoloop/events.log:videoloop-events:append,graceful
 OpenFile=/boot/firmware/videoloop/events.log.1:videoloop-events-old:graceful
-# The playback diagnostics log (DiagnosticsLogPath), in the same way.
-OpenFile=/boot/firmware/videoloop/diagnostics.log:videoloop-diagnostics:append,graceful
-OpenFile=/boot/firmware/videoloop/diagnostics.log.1:videoloop-diagnostics-old:graceful
 
 # ----- Sandboxing -----
 # Only options that cannot get in the way of the screen (DRM/KMS under /dev/dri), the sound (ALSA under

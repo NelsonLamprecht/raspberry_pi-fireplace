@@ -14,15 +14,15 @@ builder.Services.AddOptions<PlayerOptions>()
     .ValidateOnStart();
 builder.Services.AddSingleton<Microsoft.Extensions.Options.IValidateOptions<PlayerOptions>, PlayerOptionsValidator>();
 
-// Player starts, restarts and failures, also written to a small file on the boot partition that survives power
-// cuts (the journal is kept in RAM). See EventLog.
+// events.log: player starts, restarts and failures, and the playback lines below, in a small file on the boot
+// partition that survives power cuts (the journal is kept in RAM). See EventLog.
 builder.Services.AddSingleton<EventLog>();
 
 // One record per start in the log: host version, image commit, settings, and the video's size.
 builder.Services.AddHostedService<StartupReport>();
 builder.Services.AddHostedService<MpvSupervisor>();
 
-// Decoder, dropped frames, temperature and clock, a line every few minutes on the boot partition.
+// Decoder, dropped frames, temperature and clock, a line every few minutes in events.log.
 builder.Services.AddHostedService<DiagnosticsReporter>();
 
 await builder.Build().RunAsync();

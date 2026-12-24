@@ -6,9 +6,9 @@ using Microsoft.Win32.SafeHandles;
 namespace VideoLoop.Host;
 
 /// <summary>
-/// A tiny log of player events (host start, mpv starts, stops, failures, restarts) that survives power cuts. The
-/// journal is in RAM (see deploy/journald-videoloop.conf); this file sits on the writable boot partition, readable
-/// on any PC.
+/// A small log that survives power cuts: player events (host start, mpv starts, stops, failures, restarts) and the
+/// playback lines of <see cref="DiagnosticsReporter"/>. The journal is in RAM (see deploy/journald-videoloop.conf);
+/// this file sits on the writable boot partition, readable on any PC.
 ///
 /// One line per event:
 ///   2026-12-20T18:04:11Z boot=3f2c9a1e up=37s mpv-started pid=812
@@ -23,8 +23,6 @@ namespace VideoLoop.Host;
 /// renaming needs folder write access. Without passed files (by hand, other path) it opens by path and renames.
 ///
 /// Writing never gets in the way of playing: the first failure is logged as a warning, the rest ignored.
-///
-/// <see cref="DiagnosticsReporter"/> writes diagnostics.log through a second instance, with its own pair of files.
 /// </summary>
 internal sealed class EventLog : IDisposable
 {
@@ -40,13 +38,11 @@ internal sealed class EventLog : IDisposable
     private const int BootIdChars = 8;
 
     private readonly ILogger _log;
-
-    /// <summary>What the host's own log messages call this file, for example "event log".</summary>
-    private readonly string _name;
-
     private readonly string _path;
     private readonly long _maxBytes;
     private readonly string _bootId;
+
+    /// <summary>One line at a time: the supervisor and the diagnostics reporter both write.</summary>
     private readonly object _gate = new();
 
     /// <summary>events.log and events.log.1 as handed over by systemd, or null to open by path.</summary>
@@ -58,29 +54,20 @@ internal sealed class EventLog : IDisposable
     private bool _warned;
 
     public EventLog(ILogger<EventLog> log, IOptions<PlayerOptions> options)
-        : this(log, options.Value.EventsLogPath, options.Value.EventsLogMaxBytes, "event log", CurrentFdName, OldFdName)
+        : this(log, options.Value.EventsLogPath, options.Value.EventsLogMaxBytes, PassedFiles(options.Value.EventsLogPath, log), ReadBootId())
     {
     }
 
     /// <summary>
-    /// A log at <paramref name="path"/> that uses the two files systemd opened under the given names, if it did.
-    /// </summary>
-    internal EventLog(ILogger log, string path, long maxBytes, string name, string currentFdName, string oldFdName)
-        : this(log, path, maxBytes, PassedFiles(path, log, name, currentFdName, oldFdName), ReadBootId(), name)
-    {
-    }
-
-    /// <summary>
-    /// For tests and the constructors above. <paramref name="passed"/> are the two open files (events.log,
+    /// For tests and the constructor above. <paramref name="passed"/> are the two open files (events.log,
     /// events.log.1) when systemd handed them over; null to open <paramref name="path"/> by name.
     /// </summary>
-    internal EventLog(ILogger log, string path, long maxBytes, (FileStream Current, FileStream Old)? passed, string bootId, string name = "event log")
+    internal EventLog(ILogger log, string path, long maxBytes, (FileStream Current, FileStream Old)? passed, string bootId)
     {
         _log = log;
         _path = path;
         _maxBytes = maxBytes;
         _bootId = bootId;
-        _name = name;
         _current = passed?.Current;
         _old = passed?.Old;
     }
@@ -123,7 +110,7 @@ internal sealed class EventLog : IDisposable
                 if (!_warned)
                 {
                     _warned = true;
-                    _log.LogWarning("Could not write the {Name} {Path}: {Message}. Playback is not affected; further failures are not logged.", _name, _path, e.Message);
+                    _log.LogWarning("Could not write the event log {Path}: {Message}. Playback is not affected; further failures are not logged.", _path, e.Message);
                 }
             }
         }
@@ -192,7 +179,7 @@ internal sealed class EventLog : IDisposable
     /// systemd's sd_listen_fds protocol: LISTEN_PID (meant for this process), LISTEN_FDS (count, from fd 3) and
     /// LISTEN_FDNAMES (colon-separated names in fd order). Null when missing, for another process, or another path.
     /// </summary>
-    private static (FileStream, FileStream)? PassedFiles(string path, ILogger log, string name, string currentFdName, string oldFdName)
+    private static (FileStream, FileStream)? PassedFiles(string path, ILogger log)
     {
         if (path.Length == 0 || !OperatingSystem.IsLinux())
         {
@@ -205,11 +192,11 @@ internal sealed class EventLog : IDisposable
         }
 
         var names = (Environment.GetEnvironmentVariable("LISTEN_FDNAMES") ?? "").Split(':');
-        var currentIndex = Array.IndexOf(names, currentFdName);
-        var oldIndex = Array.IndexOf(names, oldFdName);
+        var currentIndex = Array.IndexOf(names, CurrentFdName);
+        var oldIndex = Array.IndexOf(names, OldFdName);
         if (currentIndex < 0 || oldIndex < 0)
         {
-            log.LogInformation("systemd did not open the {Name} {Path} for the player (missing file, or no OpenFile= in the service); writing it directly.", name, path);
+            log.LogInformation("systemd did not open the event log {Path} for the player (missing file, or no OpenFile= in the service); writing it directly.", path);
             return null;
         }
 
@@ -220,7 +207,7 @@ internal sealed class EventLog : IDisposable
         // pointing the setting somewhere else works. /proc/self/fd/N links to the file behind descriptor N.
         if (!SamePath(currentFd, path) || !SamePath(oldFd, OldPath(path)))
         {
-            log.LogInformation("The files systemd opened are not the {Name} {Path}; writing it directly.", name, path);
+            log.LogInformation("The files systemd opened are not the event log {Path}; writing it directly.", path);
             return null;
         }
 
