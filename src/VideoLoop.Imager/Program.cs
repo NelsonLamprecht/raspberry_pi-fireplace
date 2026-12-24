@@ -1,6 +1,6 @@
 using VideoLoop.Imager;
 
-// The command-line Video Loop imager. Run as administrator on Windows, or with sudo on macOS and Linux.
+// The command-line Video Loop imager. Runs on Windows only, as administrator.
 // Options: see ImagerArguments.Usage. Settings: imager.json (copy imager.example.json).
 // Exit codes: 0 done, 1 error, 2 stopped with Ctrl+C.
 
@@ -20,6 +20,12 @@ catch (OperationCanceledException)
 {
     Console.Error.WriteLine("\nStopped. If a card was being written, write it again before using it.");
     return 2;
+}
+catch (PlatformNotSupportedException e) when (!OperatingSystem.IsWindows())
+{
+    // From DiskPlatform.Current: not a fault to trace, so no stack trace.
+    Console.Error.WriteLine($"Error: {e.Message}");
+    return 1;
 }
 catch (Exception e)
 {

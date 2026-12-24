@@ -3,200 +3,27 @@ using Xunit;
 
 namespace VideoLoop.Imager.Tests;
 
-/// <summary>
-/// The Linux disk listing rules, run against a fake /sys, /proc and /dev tree in a temporary folder (LinuxSysfs
-/// takes every path under a root folder), so they need no real disk and run on any operating system.
-/// </summary>
-public class LinuxSysfsTests : IDisposable
+/// <summary>The rules that keep the imager from wiping the wrong disk.</summary>
+public class DiskRulesTests
 {
-    private readonly string root = Directory.CreateTempSubdirectory("sysfs-").FullName;
-
-    public void Dispose()
-    {
-        Directory.Delete(root, recursive: true);
-    }
-
-    /// <summary>Writes a file under the fake root, creating its folders.</summary>
-    private void Put(string relative, string text)
-    {
-        var path = Path.Combine(root, relative);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, text + "\n");
-    }
-
-    /// <summary>A disk under sys/block: size in 512-byte units, removable flag, and its partitions.</summary>
-    private void Disk(string name, long sectors, bool removable, params string[] partitions)
-    {
-        Put($"sys/block/{name}/size", sectors.ToString());
-        Put($"sys/block/{name}/removable", removable ? "1" : "0");
-        Put($"sys/block/{name}/device/vendor", "Generic");
-        Put($"sys/block/{name}/device/model", "SD Reader");
-        foreach (var partition in partitions)
-        {
-            // The kernel puts a "partition" file (the partition number) in every partition's folder.
-            Put($"sys/block/{name}/{partition}/partition", "1");
-        }
-    }
-
-    private void Mounts(params string[] lines)
-    {
-        Put("proc/mounts", string.Join("\n", lines));
-    }
-
-    /// <summary>16 GB in the kernel's 512-byte units.</summary>
-    private const long SixteenGb = 16_000_000_000 / 512;
-
-    [Fact]
-    public void ARemovableUnmountedCardMayBeWritten()
-    {
-        Disk("sdb", SixteenGb, removable: true, "sdb1", "sdb2");
-        Mounts("/dev/nvme0n1p2 / ext4 rw 0 0");
-
-        var disk = Assert.Single(new LinuxSysfs(root).List(new ImagerSettings()));
-
-        Assert.Equal("/dev/sdb", disk.Id);
-        Assert.Equal(16_000_000_000 / 512 * 512, disk.SizeBytes);
-        Assert.Equal("Generic SD Reader", disk.Model);
-        Assert.True(disk.CanWrite, disk.RefusedBecause);
-    }
-
-    [Fact]
-    public void OnlySdAndMmcblkDisksAreListed()
-    {
-        Disk("sdb", SixteenGb, removable: true);
-        Disk("mmcblk0", SixteenGb, removable: false);
-        Put("sys/block/mmcblk0/device/type", "SD");
-        Disk("nvme0n1", SixteenGb, removable: false);
-        Disk("loop0", SixteenGb, removable: false);
-        Mounts();
-
-        var ids = new LinuxSysfs(root).List(new ImagerSettings()).Select(d => d.Id).ToList();
-
-        Assert.Equal(["/dev/mmcblk0", "/dev/sdb"], ids);
-    }
-
-    [Fact]
-    public void ABuiltInSdSlotIsRemovableButEmmcIsNot()
-    {
-        Disk("mmcblk0", SixteenGb, removable: false);
-        Put("sys/block/mmcblk0/device/type", "SD");
-        Disk("mmcblk1", SixteenGb, removable: false);
-        Put("sys/block/mmcblk1/device/type", "MMC");
-        Mounts();
-
-        var disks = new LinuxSysfs(root).List(new ImagerSettings());
-
-        Assert.True(disks.Single(d => d.Id == "/dev/mmcblk0").CanWrite);
-        Assert.Contains("not a removable", disks.Single(d => d.Id == "/dev/mmcblk1").RefusedBecause);
-    }
-
     [Theory]
-    [InlineData("/dev/sdb1 / ext4 rw 0 0", false)]
-    [InlineData("/dev/sdb1 /home ext4 rw 0 0", false)]
-    [InlineData("/dev/sdb1 /media/me/bootfs vfat rw 0 0", true)]
-    [InlineData("/dev/sdb1 /run/media/me/bootfs vfat rw 0 0", true)]
-    [InlineData("/dev/sdb1 /mnt/card vfat rw 0 0", true)]
-    public void APartitionMountedOutsideTheMediaFoldersMarksASystemDisk(string mountLine, bool allowed)
+    [InlineData(true, true, 16_000_000_000, "running system")]
+    [InlineData(false, false, 16_000_000_000, "not a removable")]
+    [InlineData(false, true, 0, "no card")]
+    [InlineData(false, true, 64_000_000_001, "bigger than 64 GB")]
+    [InlineData(false, true, 64_000_000_000, null)]
+    public void OnlyARemovableCardOfAllowedSizeMayBeWritten(bool holdsSystem, bool removable, long size, string? refusal)
     {
-        Disk("sdb", SixteenGb, removable: true, "sdb1");
-        Mounts(mountLine);
+        var refused = DiskRules.Refuse(holdsSystem, removable, size, new ImagerSettings { MaxDiskSizeGb = 64 });
 
-        var disk = Assert.Single(new LinuxSysfs(root).List(new ImagerSettings()));
-
-        Assert.Equal(allowed, disk.CanWrite);
-    }
-
-    [Fact]
-    public void SwapAndHoldersMarkASystemDisk()
-    {
-        Disk("sdb", SixteenGb, removable: true, "sdb1");
-        Disk("sdc", SixteenGb, removable: true, "sdc1");
-        Put("proc/swaps", "Filename Type Size Used Priority\n/dev/sdb1 partition 1000 0 -2");
-
-        // sdc1 is part of LVM, RAID or an encrypted volume: something holds it.
-        Directory.CreateDirectory(Path.Combine(root, "sys/block/sdc/sdc1/holders/dm-0"));
-        Mounts();
-
-        var disks = new LinuxSysfs(root).List(new ImagerSettings());
-
-        Assert.All(disks, d => Assert.Contains("running system", d.RefusedBecause));
-    }
-
-    [Fact]
-    public void ADiskBiggerThanMaxDiskSizeGbIsRefused()
-    {
-        Disk("sdb", 128_000_000_000 / 512, removable: true);
-        Mounts();
-
-        var disk = Assert.Single(new LinuxSysfs(root).List(new ImagerSettings { MaxDiskSizeGb = 64 }));
-
-        Assert.Contains("bigger than 64 GB", disk.RefusedBecause);
-    }
-
-    [Fact]
-    public void PartitionsAreTheKernelsListNotANamePrefixMatch()
-    {
-        // sda has partitions sda1 and sda2. sdaa (the 27th disk) is a different disk; its folder name starts with
-        // "sda" too, but it is not under /sys/block/sda and must never be taken for one of sda's partitions.
-        Disk("sda", SixteenGb, removable: true, "sda1", "sda2");
-        Disk("sdaa", SixteenGb, removable: true, "sdaa1");
-
-        // Folders under the disk that are not partitions (no "partition" file) are not partitions either.
-        Directory.CreateDirectory(Path.Combine(root, "sys/block/sda/queue"));
-        Directory.CreateDirectory(Path.Combine(root, "sys/block/sda/holders"));
-
-        var sys = new LinuxSysfs(root);
-
-        Assert.Equal(["sda1", "sda2"], sys.PartitionNames("sda"));
-        Assert.Equal(["sdaa1"], sys.PartitionNames("sdaa"));
-    }
-
-    [Fact]
-    public void AMountedPartitionOfAnotherDiskWithALongerNameDoesNotCountAsThisDisks()
-    {
-        Disk("sda", SixteenGb, removable: true, "sda1");
-        Disk("sdaa", SixteenGb, removable: true, "sdaa1");
-        Mounts("/dev/sdaa1 / ext4 rw 0 0");
-
-        var disks = new LinuxSysfs(root).List(new ImagerSettings());
-
-        Assert.True(disks.Single(d => d.Id == "/dev/sda").CanWrite);
-        Assert.False(disks.Single(d => d.Id == "/dev/sdaa").CanWrite);
-    }
-
-    [Fact]
-    public void TheSerialComesFromSysfsFirst()
-    {
-        Disk("mmcblk0", SixteenGb, removable: false);
-        Put("sys/block/mmcblk0/device/serial", "0x1234abcd");
-        Disk("sdb", SixteenGb, removable: true);
-        Put("sys/block/sdb/device/wwid", "t10.Generic SD");
-        Disk("sdc", SixteenGb, removable: true);
-
-        var sys = new LinuxSysfs(root);
-
-        Assert.Equal("serial:0x1234abcd", sys.Serial("mmcblk0"));
-        Assert.Equal("wwid:t10.Generic SD", sys.Serial("sdb"));
-        Assert.Equal("", sys.Serial("sdc"));
-    }
-
-    [Fact]
-    public void WithoutASysfsSerialTheByIdNamesAreUsed()
-    {
-        // Symbolic links need no special rights on Linux and macOS; on Windows they may, so this one runs there only.
-        if (OperatingSystem.IsWindows())
+        if (refusal is null)
         {
-            return;
+            Assert.Null(refused);
         }
-
-        Disk("sdb", SixteenGb, removable: true, "sdb1");
-        var byId = Path.Combine(root, "dev/disk/by-id");
-        Directory.CreateDirectory(byId);
-        File.CreateSymbolicLink(Path.Combine(byId, "usb-Generic_STORAGE_DEVICE_000000000819-0:0"), "../../sdb");
-        File.CreateSymbolicLink(Path.Combine(byId, "usb-Generic_STORAGE_DEVICE_000000000819-0:0-part1"), "../../sdb1");
-        File.CreateSymbolicLink(Path.Combine(byId, "usb-Other_Disk_42-0:0"), "../../sdc");
-
-        Assert.Equal("by-id:usb-Generic_STORAGE_DEVICE_000000000819-0:0", new LinuxSysfs(root).Serial("sdb"));
+        else
+        {
+            Assert.Contains(refusal, refused);
+        }
     }
 }
 

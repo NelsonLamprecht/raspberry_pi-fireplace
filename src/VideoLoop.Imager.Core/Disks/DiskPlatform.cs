@@ -1,12 +1,10 @@
-using System.Diagnostics;
 using System.Security.Cryptography;
 
 namespace VideoLoop.Imager;
 
 /// <summary>
-/// Lists, writes and mounts disks. Each operating system does these differently (Windows: WMI and
-/// \\.\PhysicalDriveN; Linux: /sys/block and /dev/sdX; macOS: diskutil and /dev/rdiskN), so each has its
-/// own subclass. The copy loop and the read-back check are the same everywhere and live here.
+/// Lists, writes and mounts disks. The parts that need Windows (WMI and \\.\PhysicalDriveN) are in
+/// <see cref="WindowsDisks"/>; the copy loop, the read-back check and the check for a swapped card live here.
 /// </summary>
 public abstract class DiskPlatform
 {
@@ -18,30 +16,15 @@ public abstract class DiskPlatform
     /// <summary>Raw disk I/O must be whole sectors; SD cards use 512-byte sectors.</summary>
     protected const int SectorBytes = 512;
 
-    /// <summary>The implementation for the operating system we are running on.</summary>
-    public static DiskPlatform Current { get; } = Create();
+    /// <summary>
+    /// The implementation for the operating system we are running on. Made on each request, not in a static
+    /// initialiser: that would throw on Linux, where the tests use the rest of this class.
+    /// </summary>
+    public static DiskPlatform Current => OperatingSystem.IsWindows()
+        ? new WindowsDisks()
+        : throw new PlatformNotSupportedException("The imager writes cards on Windows only.");
 
-    private static DiskPlatform Create()
-    {
-        if (OperatingSystem.IsWindows())
-        {
-            return new WindowsDisks();
-        }
-
-        if (OperatingSystem.IsMacOS())
-        {
-            return new MacDisks();
-        }
-
-        if (OperatingSystem.IsLinux())
-        {
-            return new LinuxDisks();
-        }
-
-        throw new PlatformNotSupportedException("The imager runs on Windows, macOS and Linux.");
-    }
-
-    /// <summary>True when the program has the rights to write a whole disk (administrator or root).</summary>
+    /// <summary>True when the program has the rights to write a whole disk (administrator).</summary>
     public abstract bool IsElevated { get; }
 
     /// <summary>What to tell the user when <see cref="IsElevated"/> is false.</summary>
@@ -197,32 +180,6 @@ public abstract class DiskPlatform
         return total;
     }
 
-    /// <summary>Runs a system tool (umount, diskutil, ...) and returns what it printed. Throws if it fails.</summary>
-    protected static string Run(string program, params string[] arguments)
-    {
-        var start = new ProcessStartInfo(program)
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-        };
-        foreach (var argument in arguments)
-        {
-            start.ArgumentList.Add(argument);
-        }
-
-        using var process = Process.Start(start) ?? throw new IOException($"Could not start {program}.");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        if (process.ExitCode != 0)
-        {
-            throw new IOException($"{program} {string.Join(' ', arguments)} failed: {error.Trim()}");
-        }
-
-        return output;
-    }
-
     /// <summary>A file stream on a disk device whose Flush really reaches the card.</summary>
     protected sealed class DeviceStream(FileStream inner, IEnumerable<IDisposable> owned) : Stream
     {
@@ -276,7 +233,7 @@ public abstract class DiskPlatform
             {
                 inner.Dispose();
 
-                // Release volume locks (Windows) only after the disk handle is closed.
+                // Release volume locks only after the disk handle is closed.
                 foreach (var item in owned)
                 {
                     item.Dispose();

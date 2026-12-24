@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- Everything the imager does, used by the command-line tool (VideoLoop.Imager): get the prebuilt
-       Video Loop image from this repository's GitHub releases, write a card on Windows, macOS or Linux, and
+       Video Loop image from this repository's GitHub releases, write a card (on Windows only), and
        add the per-card files: the video, the player settings and the cloud-init first-boot files. -->
   <PropertyGroup>
     <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
@@ -20,7 +20,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Lets the tests reach the internal disk rules and the Linux sysfs reader without making them public. -->
+    <!-- Lets the tests reach the internal disk rules without making them public. -->
     <InternalsVisibleTo Include="VideoLoop.Imager.Tests" />
   </ItemGroup>
 

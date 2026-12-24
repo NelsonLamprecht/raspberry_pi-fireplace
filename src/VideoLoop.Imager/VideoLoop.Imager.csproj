@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The command-line imager: asks a few questions in the terminal, then writes Raspberry Pi OS Lite with
-       the video loop player to SD cards. Runs on Windows (as administrator), macOS and Linux (with sudo). -->
+       the video loop player to SD cards. Runs on Windows only, as administrator. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <VideoLoopTfm Condition="'$(VideoLoopTfm)' == ''">net11.0</VideoLoopTfm>
@@ -18,7 +18,7 @@
     <None Update="imager.example.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
-  <!-- `dotnet publish -r win-x64` (or osx-arm64, linux-x64) gives one self-contained program. -->
+  <!-- `dotnet publish -r win-x64` gives one self-contained program. -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
